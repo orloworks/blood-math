@@ -216,6 +216,37 @@ grid in the parity tests. For every miss, both directed 192-bit bounds must
 also round to the same reference value. The sample includes boundary cases
 and repeated inputs. Its error rates depend on that distribution.
 
+## Retesting slower array calls
+
+Keep a copy of the previous verified `cases.csv` as `prior.csv`. On each
+host, point `OLD` at the unpacked previous wheel and put the unpacked new
+wheel on `PYTHONPATH`. Put the matching `bmath.wasm` next to its library.
+Repeat both small and general runs above, with seeds 8127 and 2944 and
+the second order reversed. Use `DIR` for that host's results directory
+under `ROOT` (`mac` or `linux`). Then run
+
+```sh
+for seed in 8127 2944 5161 9053 4567 9124 7228; do
+  python3 benchmarks/retest.py prior.csv "$DIR/target-$seed.json" --before "$OLD" --seed "$seed"
+done
+python3 benchmarks/exp_parity.py "$DIR/exp.json" --measurements "$DIR"
+```
+
+Each retest shuffles the previous misses and times fresh results for the
+named NumPy call and both Blood builds, with 15 batches per method. It
+requires bitwise agreement. Keep these repeated measurements separate
+from the full comparison. Report the win count and median of the seven
+per-process NumPy/Blood time ratios for each case on each host.
+
+After collecting both hosts, run
+`python3 benchmarks/verify_bridge.py "$ROOT" --exact-kernel`. This checks
+the full sweeps and native/Wasm replays, requires a changed kernel binary
+and preserves bitwise equality to both the old kernel and named NumPy
+call. It excludes the optional focused retests from the four-run score.
+The `beats_named_numpy` column compares equivalent calls. The stricter
+`exact_win` column includes the fastest timed NumPy alternative and
+requires matching its result as well.
+
 ## Daily financial series
 
 Use a built sibling NanuQuant Blood checkout at 2849c0380ae954c7908793de9f35b56e883e40d7

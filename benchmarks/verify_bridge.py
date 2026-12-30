@@ -70,12 +70,16 @@ def validate(row, rounds, *, kernel_change=False):
     )
 
 
-def verify(root, *, changed_ops=()):
+def verify(root, *, changed_ops=(), exact_kernel=False):
     builds = {}
     inputs = {}
     results = {}
     versions = set()
-    suites = {k: v for k, v in SUITES.items() if not changed_ops or k != "public"}
+    suites = {
+        k: v
+        for k, v in SUITES.items()
+        if not (changed_ops or exact_kernel) or k != "public"
+    }
     for suite, size in suites.items():
         for host in HOSTS:
             for run in (1, 2):
@@ -87,7 +91,7 @@ def verify(root, *, changed_ops=()):
                 )
                 build = data["sha256"], data["adapter_sha256"], data["before_sha256"]
                 require(build == builds.setdefault(host, build), "Build changed")
-                if changed_ops:
+                if changed_ops or exact_kernel:
                     require(data["numpy"] == "2.4.6", "Expected NumPy 2.4.6")
                     require(
                         build[2] and build[0] != build[2],
@@ -121,7 +125,7 @@ def verify(root, *, changed_ops=()):
                     sum(k[:2] == (suite, name) for k in results) == size // 10,
                     f"Missing {name} cases",
                 )
-    if changed_ops == ("exp",):
+    if changed_ops == ("exp",) or exact_kernel:
         require(
             all(r["matches_numpy"] for g in results.values() for r in g.values()),
             "A named NumPy reference differs",
@@ -311,6 +315,15 @@ if __name__ == "__main__":
         const=("exp",),
         help="Only exp may change. Verify both profiles and require exact named results in the complete small and general sweeps.",
     )
+    mode.add_argument(
+        "--exact-kernel",
+        action="store_true",
+        help="Require different kernels with unchanged bits, exact NumPy parity and native/Wasm replays.",
+    )
     args = parser.parse_args()
     ops = args.changed_ops or ()
-    summarize(verify(args.results, changed_ops=ops), args.results, changed_ops=ops)
+    results = verify(args.results, changed_ops=ops, exact_kernel=args.exact_kernel)
+    report_ops = (
+        tuple(sorted({key[1] for key in results})) if args.exact_kernel else ops
+    )
+    summarize(results, args.results, changed_ops=report_ops)

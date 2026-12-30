@@ -140,6 +140,34 @@ compare(bm.count_nonzero, x, keepdims=True)
 compare(bm.exp, x, profile=["auto"])
 compare(bm.exp, x, x=x)
 
+# Exercise SIMD groups, missed blocks and scalar tails in installed wheels.
+for n in (15, 16, 17, 31, 32, 33, 2047, 2048, 2049, 4096, 4099, 65539):
+    a = rng.normal(size=n)
+    b = rng.normal(size=n)
+    a[::7] = b[::7] = -0.0
+    np.testing.assert_array_equal(
+        bm.add(a, b).view(np.uint64), np.add(a, b).view(np.uint64)
+    )
+    for row in (a, np.abs(a), -np.abs(a), np.sort(a), np.zeros(n), a + 1e10):
+        assert bm.ptp(row).tobytes() == np.ptp(row).tobytes()
+    dst = np.full(n, -3.0)
+    for at in (0, n // 2, n - 1):
+        for v in (np.nan, -np.inf, np.inf, 1e308):
+            a[at] = v
+            b[at] = 1e308
+            with np.testing.assert_raises(ValueError):
+                bm.add(a, b, out=dst)
+            assert np.all(dst == -3.0)
+            if not np.isfinite(v):
+                with np.testing.assert_raises(ValueError):
+                    bm.ptp(a)
+        a[at] = b[at] = 0.0
+rows = rng.normal(size=(5, 8195))
+rows[:, :2] = [-1.0, 1.0]
+rows[:, -1] = np.arange(5) + 10.0
+assert bm.ptp(rows, axis=1).tobytes() == np.ptp(rows, axis=1).tobytes()
+print("Addition and range passed bitwise, failure and block boundary checks")
+
 # A caller-provided output is written only after a successful operation.
 # Exercise both sides of the stack limit and partial or exact input overlap.
 for n in (1, 8, 255, 256, 257, 4097):

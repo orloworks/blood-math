@@ -43,9 +43,8 @@ priv fn shifted_variance(x: [f64], op: u32, ddof: u64) -> f64 {
     if op == 2 { variance } else { std.f64.sqrt(variance) }
 }
 
-// The output is a scalar, so validate lanes as they are read. Min/max and
-// comparisons can otherwise hide a NaN.
-priv fn peak_to_peak(x: [f64]) -> f64 {
+// Validate every lane. A min or max alone could hide a NaN.
+priv fn extrema(x: [f64]) -> (f64,f64) {
     let inf = std.simd.f64x4.splat(std.f64.INFINITY)
     let low = std.simd.f64x4.splat(x[0])
     let high = low
@@ -60,13 +59,63 @@ priv fn peak_to_peak(x: [f64]) -> f64 {
         low2 = std.simd.f64x4.min(low2,v)
         high2 = std.simd.f64x4.max(high2,v)
     }
-    if !std.simd.boolx4.all(valid) { return std.f64.NAN }
+    if !std.simd.boolx4.all(valid) { return (std.f64.NAN,std.f64.NAN) }
     let lo = std.simd.f64x4.reduce_min(std.simd.f64x4.min(low,low2))
     let hi = std.simd.f64x4.reduce_max(std.simd.f64x4.max(high,high2))
     for i in (x.len()/8*8)..x.len() {
-        if !std.f64.is_finite(x[i]) { return std.f64.NAN }
+        if !std.f64.is_finite(x[i]) { return (std.f64.NAN,std.f64.NAN) }
         lo = std.f64.min(lo,x[i])
         hi = std.f64.max(hi,x[i])
+    }
+    (lo,hi)
+}
+
+// A block inside the symmetric part of [lo,hi] cannot change either
+// endpoint. Ordered comparisons also reject NaNs and infinities. Rescan
+// inconclusive blocks for their actual extrema, including their signs.
+priv fn inside_range(x: [f64], radius: f64) -> bool {
+    if x.len()%8 != 0 { return false }
+    let edge = std.simd.f64x4.splat(radius)
+    let a = std.simd.boolx4.splat(true)
+    let b = a
+    for k in 0..(x.len()/8) {
+        let u = std.simd.f64x4.load_slice(x,k*8)
+        let v = std.simd.f64x4.load_slice(x,k*8+4)
+        a = a & (std.simd.f64x4.abs(u) <= edge)
+        b = b & (std.simd.f64x4.abs(v) <= edge)
+    }
+    std.simd.boolx4.all(a & b)
+}
+
+priv fn peak_to_peak(x: [f64]) -> f64 {
+    if x.len() < 2048 || !std.os.macos() {
+        let (lo,hi) = extrema(x)
+        return hi-lo
+    }
+    let (lo,hi) = extrema(x[0..1024])
+    if !std.f64.is_finite(lo) { return std.f64.NAN }
+    let offset = 1024u64
+    let misses = 0u64
+    // One-sided and continually expanding ranges favor a direct scan.
+    if lo < 0.0 && hi > 0.0 {
+        for i in 0..((x.len()-1024)/256) {
+            let block = x[offset..offset+256]
+            offset += 256
+            if !inside_range(block,std.f64.min(-lo,hi)) {
+                let (a,b) = extrema(block)
+                if !std.f64.is_finite(a) { return std.f64.NAN }
+                lo = std.f64.min(lo,a)
+                hi = std.f64.max(hi,b)
+                misses += 1
+                if misses > i/2+4 { break }
+            }
+        }
+    }
+    if offset < x.len() {
+        let (a,b) = extrema(x[offset..x.len()])
+        if !std.f64.is_finite(a) { return std.f64.NAN }
+        lo = std.f64.min(lo,a)
+        hi = std.f64.max(hi,b)
     }
     hi-lo
 }
@@ -116,4 +165,24 @@ test "nonzero counts start from zero down each column" {
     let out: [f64;2] = [0.0;2]
     assert reduce_axis([0.0,0.0,1.0,-0.0,3.0,0.0],2,0,14,0,mut out) == 1
     assert out[0] == 2.0 && out[1] == 0.0
+}
+
+test "peak-to-peak checks inconclusive blocks, boundaries and tails" {
+    let x: [f64;4099] = [0.0;4099]
+    let out: [f64;1] = [0.0]
+    x[0] = -2.0; x[7] = 4.0
+    x[1281] = -3.0; x[4098] = 5.0
+    assert reduce_axis(x,4099,2,13,0,mut out) == 1 && out[0] == 8.0
+    for i in [1u64,1023u64,1024u64,1279u64,1280u64,4095u64,4096u64,4098u64] {
+        let value = x[i]
+        x[i] = std.f64.NAN
+        assert reduce_axis(x,4099,2,13,0,mut out) == -2
+        x[i] = std.f64.INFINITY
+        assert reduce_axis(x,4099,2,13,0,mut out) == -2
+        x[i] = value
+    }
+    for i in 0..4099 { x[i] = i.to_f64()-1.0 }
+    assert reduce_axis(x,4099,2,13,0,mut out) == 1 && out[0] == 4098.0
+    x[4097] = std.f64.NAN
+    assert reduce_axis(x,4099,2,13,0,mut out) == -2
 }
