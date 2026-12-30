@@ -8,10 +8,17 @@ WebAssembly module. The included Ridge example trains on either target and
 exchanges fitted parameters as JSON.
 
 **Experimental, 0.1.0 alpha.** This release covers nonempty real scalars,
-vectors and matrices. It uses a subset of NumPy conventions. The working tree also has explicit strided gathers, CSR products and CG,
-seeded sampling and single-output linear models. General N-dimensional
+vectors and matrices. It uses a subset of NumPy conventions. It also
+includes strided gathers, CSR products, conjugate gradients, seeded
+sampling and single-output linear models. General N-dimensional
 array operations, complex dtypes and Python fallback remain unsupported.
 See the [API and numerical limits](API.md) before using it with real data.
+
+In [two 200-case comparisons with NumPy 2.4.6](benchmarks/arrays), all
+outputs matched their named NumPy calls bit for bit. In 196 cases the
+Python API was faster on both machines in every run. Against the
+fastest tested NumPy alternatives, 163 cases were consistently faster
+with identical results. The four direct misses were Mac additions.
 
 ## What works
 
@@ -35,7 +42,7 @@ Run this in the consuming package to install the tested revision.
 Blood resolves the BLAS dependency from the same commit.
 
 ```sh
-blood pkg add github:orloworks/blood-math@57f5f746126f94b477f5ca0ef1753a1945c70364 --path=bmath --name=bmath
+blood pkg add github:orloworks/blood-math@75568a7899f66b22c0f8fb1e57fb6e6647bfc4e1 --path=bmath --name=bmath
 ```
 
 After switching between compiler versions, run `blood pkg fetch` if the
@@ -187,7 +194,7 @@ well as workloads where Blood wins.
 
 See the [performance methodology](benchmarks/MEASURE.md) for the general
 array benchmarks, the broader NumPy comparison and separate application
-tests. The pinned installation above provides the earlier published API.
+tests.
 
 ## Contributing
 
