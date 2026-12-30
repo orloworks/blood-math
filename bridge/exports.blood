@@ -153,3 +153,18 @@ pub fn sort_rows(x: [f64], width: u32, mut out: [f64]) -> i32 {
 pub fn polyval(coeffs: [f64], x: [f64], mut out: [f64]) -> i32 {
     bmath.polyval(coeffs, x, mut out)
 }
+
+@export("bm_quantile")
+pub fn quantile(x: [f64], q: f64, method: u32, flags: u32, mut out: [f64]) -> i32 {
+    bmath.quantile(x, q, method, flags, mut out)
+}
+
+@export("bm_quantiles")
+pub fn quantiles(x: [f64], q: [f64], cols: u32, axis: u32, method: u32, flags: u32, mut out: [f64]) -> i32 {
+    bmath.quantiles(x, q, cols, axis, method, flags, mut out)
+}
+
+@export("bm_weighted_quantiles")
+pub fn weighted_quantiles(x: [f64], q: [f64], weights: [f64], cols: u32, axis: u32, flags: u32, mut out: [f64]) -> i32 {
+    bmath.weighted_quantiles(x, q, weights, cols, axis, flags, mut out)
+}

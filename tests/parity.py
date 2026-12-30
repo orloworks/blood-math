@@ -14,6 +14,7 @@ from sklearn.linear_model import Ridge, LinearRegression, ElasticNet, Lasso
 from scipy.spatial.distance import cdist
 import blood_math as bm
 from exp_reference import exp_reference, reference_name
+import quantiles
 
 rng = np.random.default_rng(8301)
 cases = []
@@ -61,6 +62,8 @@ def record(name, args, actual, expected=None, *, verify=None):
     cases.append([name, *map(encode, args)])
     checks.append(verify)
     low_level = {
+        "cumulativeSum": "scan",
+        "cumulativeProd": "scan",
         "fitRidge": "train",
         "dot": "matmul",
         "fitScaler": "scale_fit",
@@ -678,7 +681,105 @@ if installed:
     script, target = "parity.mjs", "--installed"
 else:
     script, target = "tests/parity.mjs", str(path.with_suffix(".wasm"))
+for alias in (
+    "absolute",
+    "acos",
+    "acosh",
+    "asin",
+    "asinh",
+    "atan",
+    "atanh",
+    "deg2rad",
+    "rad2deg",
+):
+    values = (
+        np.array([1.0, 1.5, 2.0]) if alias == "acosh" else np.array([-0.25, 0.125, 0.5])
+    )
+    record(
+        "unary", [alias, values], getattr(bm, alias)(values), getattr(np, alias)(values)
+    )
+for alias in ("pow", "atan2", "true_divide"):
+    left, right = np.array([1.0, 2.0, 4.0]), np.array([0.5, 1.5, -2.0])
+    record(
+        "binary",
+        [alias, left, right],
+        getattr(bm, alias)(left, right),
+        getattr(np, alias)(left, right),
+    )
+for alias in ("amin", "amax"):
+    record(
+        "reduce",
+        [alias, values],
+        getattr(bm, alias)(values),
+        getattr(np, alias)(values),
+    )
+
+cube = np.linspace(-0.91, 1.05, 24).reshape(2, 3, 4)
+for name, args in [
+    ("permute_dims", ((2, 0, 1),)),
+    ("transpose", ()),
+    ("moveaxis", ([0, 2], [2, 0])),
+    ("swapaxes", (1, -1)),
+]:
+    ref = getattr(np, name)(cube, *args)
+    record(
+        "gather",
+        [cube, ref.shape, [k // 8 for k in ref.strides]],
+        getattr(bm, name)(cube, *args),
+        ref,
+    )
+    quantiles.same(
+        getattr(bm, name)(cube[:, :, ::-1], *args),
+        getattr(np, name)(cube[:, :, ::-1], *args),
+    )
+
+for name, js_name in (
+    ("cumulative_sum", "cumulativeSum"),
+    ("cumulative_prod", "cumulativeProd"),
+):
+    func, ref = getattr(bm, name), getattr(np, name)
+    for initial in (False, True):
+        for source, axis in (
+            (cube, 0),
+            (cube[:, ::-1], 1),
+            (cube, -1),
+            (cube.ravel(), None),
+            (np.array(-0.0), None),
+        ):
+            expected = ref(source, axis=axis, include_initial=initial)
+            out = np.empty(expected.shape)
+            assert (
+                func(
+                    source, axis=axis, dtype="float64", include_initial=initial, out=out
+                )
+                is out
+            )
+            quantiles.same(out, expected)
+        record(
+            js_name,
+            [cube, 4, initial],
+            func(cube, axis=-1, include_initial=initial),
+            ref(cube, axis=-1, include_initial=initial),
+        )
+        quantiles.same(
+            func([-0.0, 1.0], include_initial=initial),
+            ref([-0.0, 1.0], include_initial=initial),
+        )
+    for bad in (
+        lambda: func(cube),
+        lambda: func(cube, axis=3),
+        lambda: func([1.0], dtype=np.float32),
+        lambda: func([1.0], out=np.zeros(2)),
+        lambda: func([1e308, 1e308], include_initial=True),
+    ):
+        with np.testing.assert_raises((ValueError, TypeError)):
+            bad()
+
+quantiles.check_api(raw)
+order_checks = quantiles.fixtures(packed)
+names.update(("quantile", "quantiles", "weighted_quantiles"))
 query = dict(
+    orderChecks=order_checks,
     expChecks=exp_checks,
     expHashes=exp_hashes,
     reductions=reductions,
@@ -697,6 +798,10 @@ for i, (verify, result) in enumerate(zip(checks, response["results"], strict=Tru
         verify(np.asarray(result))
     except AssertionError as exc:
         raise AssertionError(f"Wasm check {i}, operation {cases[i][0]}") from exc
+assert response["orderCount"] == sum(len(row[2]) for row in order_checks)
+print(
+    f"{response['orderCount']} NumPy quantile, percentile and median comparisons passed on native and Wasm"
+)
 assert response["expCount"] == exp_grid.size + exp_edges.size
 print(
     f"{response['expCount']} exp values matched {reference_name} on native and Wasm, both explicit profiles passed"

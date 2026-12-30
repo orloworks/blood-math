@@ -10,6 +10,7 @@
     "reduce": {"method": "reduce_axis", "derive": {"cols": "x.cols", "axis": 2, "ddof": 0}, "output": "scalar.x", "scalar_types": {"argument": "op", "index": [6, 7, 14], "bool": [11, 12]}},
     "scan": {"method": "scan", "derive": {"width": "x.length"}, "output": "flat.x"},
     "polyval": {"method": "polyval", "arrays": {"coeffs": "vector"}, "output": "like.x"},
+    "quantile": {"method": "quantile", "output": "scalar.x"},
     "sort": {"method": "sort_rows", "arrays": {"x": "rows"}, "derive": {"width": "x.cols"}, "output": "like.x"}
   }
 }

@@ -1,6 +1,7 @@
 # Blood Math 0.1 alpha
 
-All numerical inputs are nonempty and finite. Native slices and Wasm
+Numerical inputs must be nonempty and finite, except that the six order
+statistics below accept NaNs in the data. Native slices and Wasm
 arrays hold float64 numbers in row-major order. Pass lengths in elements.
 Python accepts real integer and floating arrays and converts them to
 contiguous float64. Integer conversion may round values above 2^53.
@@ -20,6 +21,8 @@ otherwise indicated. See [the declarations](js/index.d.mts) for all signatures.
 | `bm.polyval(coeffs, x)` | `math.polyval(coeffs, x)` | Evaluate a polynomial at every element, highest degree first |
 | `bm.count_nonzero(x, axis=1)` | `math.reduce("count_nonzero", x, cols, 1)` | Count nonzero values in each row |
 | `bm.clip(x, lo, hi)` | `math.clip(x, lo, hi)` | Clamp to ordered finite endpoints |
+| `bm.quantile(x, [0.1, 0.9], axis=1)` | `math.quantile(x, [0.1, 0.9], cols, 1)` | Row-wise quantiles in probability order |
+| `bm.nanmedian(x, axis=0)` | `math.nanmedian(x, cols, 0)` | Median of each column after dropping NaNs |
 | `bm.mean(x, axis=0)`, etc. | `math.reduce("mean", x, cols, 0)` | Reduce down each column |
 | `bm.softmax(x, axis=-1)` | `math.softmax(x, cols, 1)` | Max-shifted softmax along each row |
 | `bm.transpose(x)` | `math.transpose(x, cols)` | Swap rows and columns |
@@ -53,6 +56,65 @@ For `polyval`, pass a nonempty vector of coefficients. For example,
 gives a constant. Python preserves the shape of x. The native symbol
 `bm_polyval` takes the coefficient slice before the input and output slices.
 All coefficients, inputs and results must be finite.
+
+## Quantiles, percentiles and medians
+
+All six functions run in Blood on native and Wasm. Python accepts nonempty
+real arrays of any rank, reduces all dimensions by default and supports a
+single axis, a tuple of distinct axes, negative axes and `keepdims=True`.
+Pass a scalar or a nonempty array of probabilities. The output starts with
+the probability dimensions, followed by the unreduced dimensions. Percentiles
+use percentages from 0 to 100. Quantiles use probabilities from 0 to 1.
+
+```python
+x = np.array([[1., 9., 5.], [4., 6., np.nan]])
+bm.nanquantile(x, [0.25, 0.75], axis=1)  # [[3., 4.5], [7., 5.5]]
+bm.median(x, axis=1)                      # [5., nan]
+bm.quantile(x[0], 0.5, method="inverted_cdf", weights=[1., 4., 1.])  # 9.
+```
+
+`quantile`, `percentile` and `median` propagate a NaN within the affected
+slice. `nanquantile`, `nanpercentile` and `nanmedian` skip it and its weight.
+An all-NaN slice produces NaN and the Python nan-prefixed calls issue a
+RuntimeWarning. Infinities are rejected. Python converts inputs to float64
+and accepts a writable, aligned C-contiguous float64 `out` with the exact
+shape. Results are computed before writing to it. The default preserves
+inputs even if `overwrite_input=True` grants permission to change them.
+
+In JS use `math.quantile(x, q, cols, axis, method, weights)`, with the same
+signature for the three other probability-based functions. The two median
+functions take `(x, cols, axis)`. A scalar probability still returns a
+Float64Array. The default column count is the input length. Axes 0, 1 and
+2 reduce each column, each row or the whole input, respectively. Axis 2
+is the default. Results are contiguous by probability, then by group.
+
+The low-level `bm_quantile` accepts one scalar probability over all inputs.
+`bm_quantiles` and `bm_weighted_quantiles` accept a probability vector and
+produce one value per probability per group. Use flag bit 0 for percent
+units and bit 1 to omit NaNs. For the unweighted calls the method codes
+from 0 to 12 are `linear` (default), `lower`, `higher`, `nearest`, `midpoint`,
+`inverted_cdf`, `averaged_inverted_cdf`, `closest_observation`,
+`interpolated_inverted_cdf`, `hazen`, `weibull`, `median_unbiased` and
+`normal_unbiased`. Code 13 implements median with a single probability 0.5.
+
+Weights require `method="inverted_cdf"`. Use finite nonnegative weights with
+a positive finite sum for each retained group. Give the entire data shape or
+the dimensions in the requested axis order. Single-rank selection can sort
+just the values in a candidate interval. The implementation counts all
+observations. It falls back to full selection if a required rank lies outside
+the interval. For weights, the cutoff must be separated from both adjacent
+cumulative probabilities by more than the rounding error bound. Otherwise it
+uses the full stable sort.
+
+**Numerical limits.** The reference is NumPy 2.4.6 with float64 inputs and
+probabilities. Blood preserves input order among equal weighted values. NumPy
+uses its default argsort, which can reorder ties differently across machines.
+At a cumulative-weight boundary this can change the returned observation.
+Mixed signed zeros in unweighted ties can also differ. NaN payloads are
+unspecified. When subtracting two finite endpoints would overflow, linear
+interpolation uses a convex combination. An overflowing even median raises
+a range error. Empty inputs, other output dtypes and the old `interpolation`
+keyword are outside this interface.
 
 ## Reusing a Python output
 
@@ -182,6 +244,18 @@ and comparison results are boolean in Python and 0 or 1 on the wire.
 - `sort` defaults to the last axis in Python. `cumsum` and `cumprod`
   default to flattening. JS uses `sortRows(x, width)` and `scan(x, width, op)`.
   Codes 0–3 select cumulative sum, product, minimum and maximum.
+- Python `cumulative_sum` and `cumulative_prod` support n-dimensional data,
+  float64 accumulation, `out` and `include_initial=True`. Specify an axis for
+  multidimensional data. JS `cumulativeSum` and `cumulativeProd` take
+  `(x, width, includeInitial)`. In the raw scan ABI, codes 4 and 5 prepend
+  a zero or one to each row. Allocate an extra element for every row.
+- Python `transpose` and `permute_dims` accept an axes permutation.
+  `moveaxis` and `swapaxes` resolve axes on a metadata view and copy the
+  resulting layout through Blood gather. These operations return independent data.
+  In JS, use `gather` with the shape and strides for a higher-rank permutation.
+- Python and the corresponding JS operation selectors accept `absolute`,
+  `acos`, `acosh`, `asin`, `asinh`, `atan`, `atanh`, `deg2rad`, `rad2deg`,
+  `pow`, `true_divide`, `atan2`, `amin` and `amax` as aliases.
 - `sample(seed, distribution, size, first, second)` starts a fresh scalar-seeded
   MT19937 sequence per call. It targets legacy NumPy RandomState. Uniform and
   randint take ordered lower and upper bounds. The integer interval is half

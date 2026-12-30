@@ -3,6 +3,15 @@ import type { Vector } from "./_bridge/index.mjs";
 export { createDense, type Dense } from "./_bridge/dense.mjs";
 export type { Input, Prepared, Vector } from "./_bridge/index.mjs";
 export type Unary =
+  | "absolute"
+  | "acos"
+  | "acosh"
+  | "asin"
+  | "asinh"
+  | "atan"
+  | "atanh"
+  | "deg2rad"
+  | "rad2deg"
   | "abs"
   | "sqrt"
   | "exp"
@@ -39,6 +48,9 @@ export type Unary =
   | "arccosh"
   | "arctanh";
 export type Binary =
+  | "pow"
+  | "true_divide"
+  | "atan2"
   | "add"
   | "subtract"
   | "multiply"
@@ -61,6 +73,8 @@ export type Binary =
   | "logical_or"
   | "logical_xor";
 export type Reduction =
+  | "amin"
+  | "amax"
   | "sum"
   | "mean"
   | "var"
@@ -76,6 +90,14 @@ export type Reduction =
   | "all"
   | "ptp"
   | "count_nonzero";
+export type QuantileMethod =
+  | "linear" | "lower" | "higher" | "nearest" | "midpoint" | "inverted_cdf"
+  | "averaged_inverted_cdf" | "closest_observation" | "interpolated_inverted_cdf"
+  | "hazen" | "weibull" | "median_unbiased" | "normal_unbiased";
+export type Quantile = (
+  x: Vector, q: number | Vector, cols?: number, axis?: 0 | 1 | 2,
+  method?: QuantileMethod, weights?: Vector
+) => Float64Array;
 export interface RidgeModel {
   format: "blood-math/ridge/1";
   columns: number;
@@ -83,6 +105,12 @@ export interface RidgeModel {
 }
 export interface BloodMath {
   readonly raw: Dense;
+  quantile: Quantile;
+  percentile: Quantile;
+  nanquantile: Quantile;
+  nanpercentile: Quantile;
+  median(x: Vector, cols?: number, axis?: 0 | 1 | 2): Float64Array;
+  nanmedian(x: Vector, cols?: number, axis?: 0 | 1 | 2): Float64Array;
   dispose(): void;
   gather(
     x: Vector,
@@ -91,6 +119,8 @@ export interface BloodMath {
     offset?: number,
     dtype?: 0 | 1 | 2 | 3,
   ): Float64Array;
+  cumulativeSum(x: Vector, width?: number, includeInitial?: boolean): Float64Array;
+  cumulativeProd(x: Vector, width?: number, includeInitial?: boolean): Float64Array;
   scan(x: Vector, width?: number, op?: 0 | 1 | 2 | 3): Float64Array;
   sortRows(x: Vector, width?: number): Float64Array;
   sample(

@@ -8,7 +8,9 @@ WebAssembly module. The included Ridge example trains on either target and
 exchanges fitted parameters as JSON.
 
 **Experimental, 0.1.0 alpha.** This release covers nonempty real scalars,
-vectors and matrices. It uses a subset of NumPy conventions. It also
+vectors and matrices. Quantiles, axis permutations and the new cumulative
+functions also accept higher-rank arrays in Python. The library follows a
+subset of NumPy conventions. It also
 includes strided gathers, CSR products, conjugate gradients, seeded
 sampling and single-output linear models. General N-dimensional
 array operations, complex dtypes and Python fallback remain unsupported.
@@ -20,6 +22,14 @@ Python API was faster on both machines in every run. Against the
 fastest tested NumPy alternatives, 163 cases were consistently faster
 with identical results. The four direct misses were Mac additions.
 
+In a separate [quantile benchmark](benchmarks/quantiles), all 128 cases
+ran faster on both machines across two sweeps. Each timed output matched
+NumPy bit for bit. Stress tests found differences at weighted cutoffs with
+ties. The benchmark reports these separately.
+
+Run the [NumPy inventory and order-statistic checks](benchmarks/MEASURE.md#quantiles-and-numpy-inventory)
+to see which public names have a tested example. See the [numerical limits](API.md#quantiles-percentiles-and-medians).
+
 ## What works
 
 | Area | Operations |
@@ -27,13 +37,15 @@ with identical results. The four direct misses were Mac additions.
 | Arrays | Scalar, row and column broadcasting, arithmetic, comparisons by minimum and maximum, powers, polynomial evaluation, transpose, clipping |
 | Transforms | Exponential, logarithm, log1p, expm1, sine, cosine, tanh, sigmoid, softmax |
 | Reductions | Sum, mean, variance and standard deviation in NumPy or stable order, norm, extrema, first extremum indices, nonzero counts, peak-to-peak range, log-sum-exp |
+| [Order statistics](API.md#quantiles-percentiles-and-medians) | Quantile, percentile, median and their NaN-skipping forms, all 13 quantile methods, weights for inverted CDF |
+| Scans and layout | Cumulative sum and product with optional initial identity, axis permutations and strided gathers |
 | Matrix operations | Dot product, matrix multiplication, Gram matrix, covariance, pairwise Euclidean distances |
 | Linear algebra | Pivoted solve, Cholesky, reduced QR, symmetric eigenpairs, thin SVD, minimum-norm least squares |
 | Example model | Column standardization and single-output Ridge regression with a positive penalty |
 
 The [Blood library](bmath) has no FFI or capability requirements. It uses
 the [portable BLAS provider](blas) from upstream Blood. A separate [bridge](bridge)
-exports 30 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
+exports 33 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
 generates checked adapters from [one contract](dense.json).
 
 ## Use from Blood
@@ -92,7 +104,7 @@ native-endian float64 arrays. [Array views](array_views.json) specify shapes
 and derived arguments for the shortcuts.
 It calls the same checked Blood exports for unary operations, equal-shape
 binary operations, default whole-array reductions, flat scans, last-axis
-sorting and polynomial evaluation. Other layouts and argument forms use
+sorting, scalar quantiles, medians and polynomial evaluation. Other layouts and argument forms use
 the ordinary generated methods. Set `BLOOD_BRIDGE_DISABLE_FAST=1` before
 import to use ctypes across packages, or `BLOOD_MATH_DISABLE_FAST=1`
 to disable acceleration in Blood Math alone.

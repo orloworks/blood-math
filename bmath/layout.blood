@@ -45,8 +45,27 @@ pub fn gather(x: [f64], shape: [f64], strides: [f64], offset: u32, dtype: u32, m
 
 pub fn scan(x: [f64], width: u32, op: u32, mut out: [f64]) -> i32 {
     let p = width.to_u64()
-    if p == 0 || x.len() == 0 || x.len()%p != 0 || x.len() != out.len() { return -1 }
-    if op > 3 { return -3 }
+    if p == 0 || x.len() == 0 || x.len()%p != 0 { return -1 }
+    if op > 5 { return -3 }
+    if op >= 4 {
+        if out.len() != x.len()+x.len()/p { return -1 }
+        for r in 0..(x.len()/p) {
+            let i = r*p
+            let start = i+r
+            out[start] = if op == 4 { 0.0 } else { 1.0 }
+            // The initial identity is prepended after accumulation in NumPy.
+            // Adding zero to the first element would erase a negative zero.
+            let acc = x[i]
+            out[start+1] = acc
+            for j in 1..p {
+                acc = if op == 4 { acc+x[i+j] } else { acc*x[i+j] }
+                out[start+1+j] = acc
+            }
+            if !std.f64.is_finite(acc) { return -2 }
+        }
+        return 1
+    }
+    if x.len() != out.len() { return -1 }
     // Once a running sum or product becomes nonfinite, no subsequent
     // addition or multiplication can make it finite. Check each row's end.
     if op >= 2 && !finite(x) { return -2 }
@@ -81,4 +100,11 @@ test "validate reversed and broadcast views before accessing storage" {
     assert z[0] == 2.0 && z[3] == 1.0
     assert gather([1.0,2.0],[2.0,2.0],[0.0,-1.0],0,0,mut z) == -1
     assert scan([1.0,2.0,3.0,4.0],2,0,mut z) == 1 && z[3] == 7.0
+}
+
+test "cumulative scans prepend one identity per row" {
+    let z: [f64;6] = [0.0;6]
+    assert scan([1.0,2.0,3.0,4.0],2,4,mut z) == 1 && z[0] == 0.0 && z[5] == 7.0
+    assert scan([1.0,2.0,3.0,4.0],2,5,mut z) == 1 && z[3] == 1.0 && z[5] == 12.0
+    assert scan([1.0,2.0,3.0,4.0],2,5,mut z[0..4]) == -1
 }

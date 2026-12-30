@@ -13,6 +13,13 @@ const b = [1, 2];
 const x = math.raw.prepare(a);
 const model: RidgeModel = math.fitRidge(x, b, 2);
 const arrays: Float64Array[] = [
+  math.quantile(x, [0.1, 0.9]),
+  math.quantile(x, 0.5, 2, 1, "inverted_cdf", b),
+  math.percentile(x, 95),
+  math.median(x, 2, 0),
+  math.nanquantile(x, 0.5),
+  math.nanpercentile(x, [25, 75]),
+  math.nanmedian(x),
   math.unary("sigmoid", x),
   math.binary("divide", x, b, 2),
   math.clip(x, -1, 1),
@@ -21,6 +28,11 @@ const arrays: Float64Array[] = [
   math.reduce("std", x, 2, 1),
   math.reduce("var", x, 2, 1, 1, "stable"),
   math.softmax(x, 2),
+  math.unary("absolute", x),
+  math.binary("atan2", x, x),
+  math.reduce("amax", x),
+  math.cumulativeSum(x, 2, true),
+  math.cumulativeProd(x),
   math.transpose(x, 2),
   math.matmul(x, x, 2),
   math.gram(x, 2),

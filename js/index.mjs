@@ -78,10 +78,31 @@ const reductions = [
   "ptp",
   "count_nonzero",
 ];
+const quantileMethods = [
+  "linear", "lower", "higher", "nearest", "midpoint", "inverted_cdf",
+  "averaged_inverted_cdf", "closest_observation", "interpolated_inverted_cdf",
+  "hazen", "weibull", "median_unbiased", "normal_unbiased",
+];
 const format = "blood-math/ridge/1";
 
+const aliases = new Map([
+  ["absolute", "abs"],
+  ["acos", "arccos"],
+  ["acosh", "arccosh"],
+  ["asin", "arcsin"],
+  ["asinh", "arcsinh"],
+  ["atan", "arctan"],
+  ["atanh", "arctanh"],
+  ["deg2rad", "radians"],
+  ["rad2deg", "degrees"],
+  ["pow", "power"],
+  ["true_divide", "divide"],
+  ["atan2", "arctan2"],
+  ["amin", "min"],
+  ["amax", "max"],
+]);
 function code(names, name) {
-  const op = names.indexOf(name);
+  const op = names.indexOf(aliases.get(name) ?? name);
   if (op < 0) throw RangeError("Unknown operation " + name);
   return op;
 }
@@ -145,9 +166,36 @@ export function createMath(module, { expProfile = "auto" } = {}) {
       throw RangeError(name + " failed with status " + result.status);
     return result.values;
   }
+  function order(x, q, cols, axis, method, flags, weights) {
+    const n = rows(x, cols);
+    if (![0, 1, 2].includes(axis)) throw RangeError("Invalid quantile axis");
+    if (weights === undefined && typeof q === "number" && axis === 2)
+      return call("quantile", 1, x, q, method, flags);
+    const probs = typeof q === "number" ? [q] : q;
+    const length = probs.length * (axis === 0 ? cols : axis === 1 ? n : 1);
+    if (weights !== undefined) {
+      if (method !== 5) throw RangeError("Weights require inverted_cdf");
+      return call("weightedQuantiles", length, x, probs, weights, cols, axis, flags);
+    }
+    return call("quantiles", length, x, probs, cols, axis, method, flags);
+  }
+  function quantile(flags) {
+    return (x, q, cols = x.length, axis = 2, method = "linear", weights) =>
+      order(x, q, cols, axis, code(quantileMethods, method), flags, weights);
+  }
   return {
     raw,
     dispose: raw.dispose,
+    quantile: quantile(0),
+    percentile: quantile(1),
+    nanquantile: quantile(2),
+    nanpercentile: quantile(3),
+    median(x, cols = x.length, axis = 2) {
+      return order(x, 0.5, cols, axis, 13, 0);
+    },
+    nanmedian(x, cols = x.length, axis = 2) {
+      return order(x, 0.5, cols, axis, 13, 2);
+    },
     gather(x, shape, strides, offset = 0, dtype = 0) {
       if (
         shape.length > 64 ||
@@ -167,6 +215,14 @@ export function createMath(module, { expProfile = "auto" } = {}) {
     },
     scan(x, width = x.length, op = 0) {
       return call("scan", x.length, x, width, op);
+    },
+    cumulativeSum(x, width = x.length, includeInitial = false) {
+      const length = x.length + (includeInitial ? rows(x, width) : 0);
+      return call("scan", length, x, width, includeInitial ? 4 : 0);
+    },
+    cumulativeProd(x, width = x.length, includeInitial = false) {
+      const length = x.length + (includeInitial ? rows(x, width) : 0);
+      return call("scan", length, x, width, includeInitial ? 5 : 1);
     },
     sortRows(x, width = x.length) {
       return call("sortRows", x.length, x, width);

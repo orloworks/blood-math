@@ -1,0 +1,431 @@
+namespace bmath
+
+// Preserve the arithmetic order of NumPy's float64 virtual indices.
+priv fn position(n: u64, p: f64, method: u32) -> f64 {
+    let size = n.to_f64()
+    let last = size-1.0
+    let x = last*p
+    if method == 1 { x = std.f64.floor(x) }
+    else if method == 2 { x = std.f64.ceil(x) }
+    else if method == 3 { x = std.f64.round_ties_even(x) }
+    else if method == 4 { x = 0.5*(std.f64.floor(x)+std.f64.ceil(x)) }
+    else if method == 5 { x = std.f64.ceil(size*p-1.0) }
+    else if method == 6 { x = size*p-1.0 }
+    else if method == 7 {
+        x = size*p-1.0-0.5
+        if x < 0.0 { return 0.0 }
+        let k = std.f64.floor(x)
+        x = if x == k && k.to_u64()%2 == 1 { k } else { k+1.0 }
+    } else if method == 8 { x = size*p-1.0 }
+    else if method == 9 { x = size*p+0.5-1.0 }
+    else if method == 10 { x = size*p+p-1.0 }
+    else if method == 11 || method == 12 {
+        let alpha = if method == 11 { 1.0/3.0 } else { 0.375 }
+        x = size*p+(alpha+p*(1.0-alpha-alpha))-1.0
+    } else if method == 13 { x = last*0.5 }
+    x
+}
+
+priv fn quantile_index(n: u64, p: f64, method: u32) -> (u64,f64) {
+    let x = position(n,p,method)
+    let last = (n-1).to_f64()
+    if x < 0.0 { return (0,0.0) }
+    if x >= last { return (n-1,0.0) }
+    let k = std.f64.floor(x)
+    if method == 6 {
+        if x == k { return (k.to_u64(),0.5) }
+        return (k.to_u64()+1,0.0)
+    }
+    (k.to_u64(),x-k)
+}
+
+priv fn interpolate_order(a: f64, b: f64, f: f64, median: bool) -> f64 {
+    if median { return (a+b)*0.5 }
+    let width = b-a
+    if !std.f64.is_finite(width) { return a*(1.0-f)+b*f }
+    if f >= 0.5 { return b-(1.0-f)*width }
+    a+f*width
+}
+
+// Continuous methods can turn an exact -0.0 rank into +0.0 during
+// interpolation. Discrete methods return the selected sample unchanged.
+priv fn order_zero(y: f64, n: u64, p: f64, f: f64, method: u32) -> f64 {
+    if y != 0.0 { return y }
+    if method == 13 { return 0.0 }
+    if f == 0.0 {
+        if method == 4 || (method == 0 && n > 1) { return 0.0 }
+        if method >= 8 && method <= 12 {
+            let x = position(n,p,method)
+            if x > 0.0 || (x == 0.0 && n > 1) { return 0.0 }
+        }
+    }
+    y
+}
+
+// Partition around one target. Bound total partition work on adversarial
+// inputs, then sort only the remaining interval.
+priv fn place_rank(mut a: [f64], k: u64) {
+    let left = 0u64
+    let right = a.len()
+    let remaining = 8 * a.len()
+    while right-left > 1 {
+        let width = right-left
+        if k == left || k == right-1 {
+            let best = left
+            if k == left {
+                for i in left+1..right { if a[i] < a[best] { best = i } }
+            } else {
+                for i in left+1..right { if a[i] > a[best] { best = i } }
+            }
+            let t = a[best]
+            a[best] = a[k]
+            a[k] = t
+            return
+        }
+        if remaining < width || width <= 12 {
+            std.slice.sort_f64(mut a[left..right])
+            return
+        }
+        remaining -= width
+        // Bias the pivot toward the requested tail of the active interval.
+        let u = a[left + width/4]
+        let v = a[left + width/2]
+        let w = a[right - 1 - width/4]
+        let small = if u < v { u } else { v }
+        let large = if u < v { v } else { u }
+        let pivot = if k-left < width/5 {
+            if small < w { small } else { w }
+        } else if right-1-k < width/5 {
+            if large > w { large } else { w }
+        } else if w < small { small } else if w > large { large } else { w }
+        let i = left
+        let j = right
+        while i < j {
+            while i < j && a[i] < pivot { i += 1 }
+            while i < j && a[j-1] > pivot { j -= 1 }
+            if i < j {
+                j -= 1
+                let t = a[i]
+                a[i] = a[j]
+                a[j] = t
+                i += 1
+            }
+        }
+        if k < j { right = j }
+        else if k >= i { left = i }
+        else { return }
+    }
+}
+
+// A placed rank is a boundary for every later partition. Adjacent ranks
+// need one partial scan and repeated percentiles reuse the same position.
+priv fn place_between(mut a: [f64], k: u64, placed: [u64]) {
+    let lo = 0u64
+    let hi = a.len()
+    for i in 0..placed.len() {
+        let j = placed[i]
+        if k == j { return }
+        if j < k && j >= lo { lo = j+1 }
+        if j > k && j < hi { hi = j }
+    }
+    place_rank(mut a[lo..hi],k-lo)
+}
+
+priv fn probability(q: f64, flags: u32) -> f64 {
+    if (flags & 1) != 0 { q/100.0 } else { q }
+}
+
+priv fn order_values(mut a: [f64], q: [f64], method: u32, flags: u32, group: u64, groups: u64, mut out: [f64]) -> i32 {
+    let sorted = q.len() > 16 || a.len() <= 12
+    if sorted { std.slice.sort_f64(mut a) }
+    let placed: [u64;32] = [0;32]
+    let count = 0u64
+    for j in 0..q.len() {
+        let p = probability(q[j],flags)
+        let (k,f) = quantile_index(a.len(),p,method)
+        if !sorted {
+            let upper = f > 0.0 && k < a.len()/2
+            let first = if upper { k+1 } else { k }
+            place_between(mut a,first,placed[0..count])
+            placed[count] = first
+            count += 1
+            if f > 0.0 {
+                let second = if upper { k } else { k+1 }
+                place_between(mut a,second,placed[0..count])
+                placed[count] = second
+                count += 1
+            }
+        }
+        let y = if f == 0.0 { a[k] } else { interpolate_order(a[k],a[k+1],f,method == 13) }
+        if !std.f64.is_finite(y) { return -2 }
+        out[j*groups+group] = order_zero(y,a.len(),p,f,method)
+    }
+    1
+}
+
+// Stable byte partitions on IEEE keys preserve tie order and NumPy's
+// cumulative weight order. Treat the two zeros as a single sorting key.
+@inline
+priv fn order_byte(x: f64, shift: u64) -> u64 {
+    let bits = x.to_bits()
+    let sign = 0x8000000000000000u64
+    let key = if x == 0.0 { sign } else if (bits & sign) == 0 { bits ^ sign } else { bits ^ 0xffffffffffffffff }
+    (key >> shift) & 255
+}
+
+priv fn scatter_order(x: [f64], w: [f64], shift: u64, mut values: [f64], mut weights: [f64]) {
+    let offset: [u64;256] = [0;256]
+    for i in 0..x.len() { offset[order_byte(x[i],shift)] += 1 }
+    let first = 0u64
+    for k in 0..256 {
+        let count = offset[k]
+        offset[k] = first
+        first += count
+    }
+    for i in 0..x.len() {
+        let k = order_byte(x[i],shift)
+        let j = offset[k]
+        values[j] = x[i]
+        weights[j] = w[i]
+        offset[k] = j+1
+    }
+}
+
+priv fn sort_weighted(mut a: [f64], mut w: [f64]) {
+    if a.len() <= 64 {
+        for i in 1..a.len() {
+            let v = a[i]
+            let weight = w[i]
+            let j = i
+            while j > 0 && a[j-1] > v {
+                a[j] = a[j-1]
+                w[j] = w[j-1]
+                j -= 1
+            }
+            a[j] = v
+            w[j] = weight
+        }
+        return
+    }
+    let values: Vec<f64> = Vec.filled(a.len(),0.0)
+    let weights: Vec<f64> = Vec.filled(a.len(),0.0)
+    for i in 0..4 {
+        scatter_order(a,w,16*i,mut values.view_of_mut(),mut weights.view_of_mut())
+        scatter_order(values.view_of(),weights.view_of(),16*i+8,mut a,mut w)
+    }
+}
+
+priv fn weighted_values(mut a: [f64], mut w: [f64], q: [f64], flags: u32, group: u64, groups: u64, mut out: [f64]) -> i32 {
+    let n = a.len()
+    sort_weighted(mut a,mut w)
+    let total = 0.0
+    for i in 0..n {
+        total += w[i]
+        w[i] = total
+    }
+    if !(total > 0.0) || !std.f64.is_finite(total) { return -3 }
+    for j in 0..q.len() {
+        let p = probability(q[j],flags)
+        let low = 0u64
+        let high = n-1
+        while low < high {
+            let mid = (low+high)/2
+            let cdf = w[mid]/total
+            if cdf == 0.0 || cdf < p { low = mid+1 } else { high = mid }
+        }
+        out[j*groups+group] = a[low]
+    }
+    1
+}
+
+priv fn order_group(mut a: [f64], mut w: [f64], count: u64, q: [f64], method: u32, flags: u32, g: u64, groups: u64, mut out: [f64]) -> i32 {
+    if w.len() > 0 { return weighted_values(mut a[0..count],mut w[0..count],q,flags,g,groups,mut out) }
+    order_values(mut a[0..count],q,method,flags,g,groups,mut out)
+}
+
+// For one weighted rank, try sorting just the values in a sample interval.
+// The unsorted prefix and total can round differently from a stable cumsum.
+// Certify both CDF boundaries around the selected observation. An ambiguous
+// boundary always falls through to the full stable sort on the original data.
+priv fn narrow_weighted(x: [f64], weights: [f64], p: f64, mut a: [f64], mut w: [f64], mut out: [f64]) -> bool {
+    let n = x.len()
+    if p == 0.0 || p == 1.0 || n > 268435456 { return false }
+    let sample: [f64;257] = [0.0;257]
+    for i in 0..257 {
+        let v = x[i*(n-1)/256]
+        if !std.f64.is_finite(v) { return false }
+        sample[i] = v
+    }
+    std.slice.sort_f64(mut sample)
+    let center = (p*256.0).to_u64()
+    let lo = sample[if center > 17 { center-17 } else { 0u64 }]
+    let hi = sample[if center+17 < 257 { center+17 } else { 256u64 }]
+    let total = 0.0
+    let below = 0.0
+    let count = 0u64
+    for i in 0..n {
+        let v = x[i]
+        let weight = weights[i]
+        if !(weight >= 0.0) || !std.f64.is_finite(v) { return false }
+        total += weight
+        if v < lo { below += weight }
+        else if v <= hi {
+            a[count] = v
+            w[count] = weight
+            count += 1
+        }
+    }
+    if count == 0 || count > n/2 || !(total >= 2.23e-308 && total < 8.0e307) { return false }
+    sort_weighted(mut a[0..count],mut w[0..count])
+    // Each nonnegative sum has relative error <= n*u/(1-n*u), u=2^-53.
+    // 32*n*u covers both orders of numerator, denominator and division.
+    let margin = 3.552713678800501e-15*n.to_f64()
+    let cdf = below/total
+    for i in 0..count {
+        let previous = cdf
+        below += w[i]
+        cdf = below/total
+        if cdf >= p {
+            if previous+margin >= p || cdf-margin <= p { return false }
+            out[0] = a[i]
+            return true
+        }
+    }
+    false
+}
+
+// Sampling proposes an interval only. Count everything below it and retain
+// every element in it. Commit a result only when both ranks provably lie
+// inside. A poor sample or nonfinite input falls back to the general path.
+priv fn narrow_order(x: [f64], q: [f64], method: u32, flags: u32, mut work: [f64], mut out: [f64]) -> bool {
+    let sample: [f64;257] = [0.0;257]
+    let used = 0u64
+    let omit = (flags & 2) != 0
+    for i in 0..257 {
+        let v = x[i*(x.len()-1)/256]
+        if omit && v != v { continue }
+        if !std.f64.is_finite(v) { return false }
+        sample[used] = v
+        used += 1
+    }
+    if used < 128 { return false }
+    std.slice.sort_f64(mut sample[0..used])
+    for j in 0..q.len() {
+        let p = probability(q[j],flags)
+        let center = (p*(used-1).to_f64()).to_u64()
+        let lo = sample[if center > 17 { center-17 } else { 0u64 }]
+        let hi = sample[if center+17 < used { center+17 } else { used-1 }]
+        let count = 0u64
+        let below = 0u64
+        let valid = true
+        let n = x.len()
+        for i in 0..x.len() {
+            let v = x[i]
+            if v != v && omit { n -= 1; continue }
+            valid = valid && (std.f64.abs(v) < std.f64.INFINITY)
+            let small = v < lo
+            below += if small { 1u64 } else { 0u64 }
+            work[count] = v
+            count += if !small && (v <= hi) { 1u64 } else { 0u64 }
+        }
+        if !valid || n == 0 { return false }
+        let (k,f) = quantile_index(n,p,method)
+        if below > k || k >= below+count || (f > 0.0 && k+1 >= below+count) { return false }
+        let idx = k-below
+        place_rank(mut work[0..count],idx)
+        let y = work[idx]
+        if f > 0.0 {
+            place_rank(mut work[idx+1..count],0)
+            y = interpolate_order(y,work[idx+1],f,method == 13)
+        }
+        if !std.f64.is_finite(y) { return false }
+        out[j] = order_zero(y,n,p,f,method)
+    }
+    true
+}
+
+priv fn order_axis(x: [f64], q: [f64], weights: [f64], cols: u32, axis: u32, method: u32, flags: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || axis > 2 || q.len() == 0 { return -1 }
+    let n = if axis == 0 { x.len()/p } else if axis == 1 { p } else { x.len() }
+    let groups = x.len()/n
+    if out.len()%groups != 0 || out.len()/groups != q.len() { return -1 }
+    if method > 13 || flags > 3 { return -3 }
+    if method == 13 && (q.len() != 1 || q[0] != 0.5 || (flags & 1) != 0) { return -3 }
+    for j in 0..q.len() {
+        let limit = if (flags & 1) != 0 { 100.0 } else { 1.0 }
+        if !(q[j] >= 0.0 && q[j] <= limit) { return -3 }
+    }
+    let weighted = weights.len() > 0
+    if weighted && weights.len() != n && weights.len() != x.len() { return -1 }
+    let step = if axis == 0 { p } else { 1u64 }
+    let a: Vec<f64> = Vec.filled(n,0.0)
+    if !weighted && groups == 1 && n >= 2048 && q.len() <= 5 {
+        if narrow_order(x,q,method,flags,mut a.view_of_mut(),mut out) { return 1 }
+    }
+    let w: Vec<f64> = Vec.filled(if weighted { n } else { 0u64 },0.0)
+    if weighted && groups == 1 && n >= 1024 && q.len() == 1 {
+        if narrow_weighted(x,weights,probability(q[0],flags),mut a.view_of_mut(),mut w.view_of_mut(),mut out) { return 1 }
+    }
+    for g in 0..groups {
+        let base = if axis == 1 { g*n } else { g }
+        let count = 0u64
+        for k in 0..n {
+            let i = base+k*step
+            let v = x[i]
+            if weighted {
+                let weight = weights[if weights.len() == n { k } else { i }]
+                if !(weight >= 0.0) || !std.f64.is_finite(weight) { return -3 }
+                w[count] = weight
+            }
+            if v == v {
+                if !std.f64.is_finite(v) { return -2 }
+                a[count] = v
+                count += 1
+            }
+        }
+        if count == 0 || (count < n && (flags & 2) == 0) {
+            for j in 0..q.len() { out[j*groups+g] = std.f64.NAN }
+        } else {
+            let status = order_group(mut a.view_of_mut(),mut w.view_of_mut(),count,q,method,flags,g,groups,mut out)
+            if status != 1 { return status }
+        }
+    }
+    1
+}
+
+/// Axis 0 reduces columns, 1 reduces rows, 2 flattens. Results are q-major.
+/// Flags 1 and 2 select percent units and omission of NaNs respectively.
+pub fn quantiles(x: [f64], q: [f64], cols: u32, axis: u32, method: u32, flags: u32, mut out: [f64]) -> i32 {
+    order_axis(x,q,x[0..0],cols,axis,method,flags,mut out)
+}
+
+pub fn weighted_quantiles(x: [f64], q: [f64], weights: [f64], cols: u32, axis: u32, flags: u32, mut out: [f64]) -> i32 {
+    if weights.len() == 0 { return -1 }
+    order_axis(x,q,weights,cols,axis,5,flags,mut out)
+}
+
+pub fn quantile(x: [f64], q: f64, method: u32, flags: u32, mut out: [f64]) -> i32 {
+    quantiles(x,[q],1,2,method,flags,mut out)
+}
+
+test "order statistics preserve requested order and check all ranks" {
+    let x: [f64;6] = [3.0,1.0,2.0,10.0,6.0,2.0]
+    let out: [f64;4] = [0.0;4]
+    assert quantiles(x,[0.75,0.25],3,1,0,0,mut out) == 1
+    assert out[0] == 2.5 && out[1] == 8.0 && out[2] == 1.5 && out[3] == 4.0
+    assert quantiles(x,[0.5],3,1,0,0,mut out) == -1
+    assert quantile(x,-0.5,0,0,mut out[0..1]) == -3
+    assert quantile(x,50.0,0,1,mut out[0..1]) == 1 && out[0] == 2.5
+    assert quantile(x,0.5,3,0,mut out[0..1]) == 1 && out[0] == 2.0
+}
+
+test "weighted and missing order statistics" {
+    let x: [f64;4] = [2.0,std.f64.NAN,1.0,4.0]
+    let out: [f64;2] = [0.0;2]
+    assert quantile(x,0.5,13,2,mut out[0..1]) == 1 && out[0] == 2.0
+    assert weighted_quantiles(x,[0.0,0.8],[1.0,20.0,0.0,3.0],1,2,2,mut out) == 1
+    assert out[0] == 2.0 && out[1] == 4.0
+    assert weighted_quantiles(x,[0.0,0.8],[0.0;4],1,2,2,mut out) == -3
+    assert quantile([1.0,std.f64.INFINITY],0.5,13,2,mut out[0..1]) == -2
+}

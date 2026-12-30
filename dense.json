@@ -573,6 +573,88 @@
         ]
       ],
       "result": "buffer"
+    },
+    "quantile": {
+      "symbol": "bm_quantile",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "q",
+          "f64"
+        ],
+        [
+          "method",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "quantiles": {
+      "symbol": "bm_quantiles",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "q",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ],
+        [
+          "method",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "weighted_quantiles": {
+      "symbol": "bm_weighted_quantiles",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "q",
+          "vector"
+        ],
+        [
+          "weights",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
     }
   }
 }

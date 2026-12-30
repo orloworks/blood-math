@@ -35,7 +35,7 @@ unset BLOOD_MATH_LIBRARY
 export PYTHONPATH="$stage/check/site"
 python3 -m pip install --no-index --no-deps -q --target site "$stage"/packages/*.whl
 npm install --prefix "$PWD" --ignore-scripts --no-audit --offline --no-fund "$stage"/packages/*.tgz
-cp "$root"/tests/{parity.mjs,parity.py,consumer.mts,adapter.py,exp_reference.py} .
+cp "$root"/tests/{parity.mjs,parity.py,consumer.mts,adapter.py,exp_reference.py,quantiles.py} .
 tsc --strict --noEmit --target es2022 --module nodenext consumer.mts
 python3 adapter.py
 python3 parity.py --installed

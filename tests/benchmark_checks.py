@@ -1,5 +1,6 @@
 """Regression tests for reporting exact equality separately from tolerances."""
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from public import differences, trial, verify_adapter  # noqa: E402
 from verify_bridge import validate  # noqa: E402
+from verify_order_stats import validate as validate_order  # noqa: E402
 
 zero = np.float64(0)
 negative = np.float64(-0.0)
@@ -58,4 +60,33 @@ miss = trial(
 )
 with np.testing.assert_raises(ValueError):
     validate(miss, 1, kernel_change=True)
+# Replaying a different Wasm result, one altered sample summary or a
+# missing input must invalidate the order-statistic report.
+sha = hashlib.sha256(one.tobytes()).hexdigest()
+order = dict(
+    name="median",
+    size=1,
+    weighted=False,
+    q=None,
+    numpy_sha256=sha,
+    native_sha256=sha,
+    wasm_sha256=sha,
+    **trial(
+        {"blood": lambda: one, "numpy": lambda: one},
+        one,
+        exact=True,
+        rounds=11,
+        inputs=(np.array([one]),),
+    ),
+)
+assert validate_order(order)[0] == ("median", 1)
+for changed_fields in (
+    dict(wasm_sha256="0" * 64),
+    dict(inputs=[]),
+    dict(exact_win=not order["exact_win"]),
+    dict(median_us=dict(order["median_us"], blood=0)),
+    dict(bit_comparison=dict(order["bit_comparison"], blood={"different": 1})),
+):
+    with np.testing.assert_raises(ValueError):
+        validate_order(dict(order, **changed_fields))
 print("Benchmark bit, shape, dtype, adapter, reduction and shortcut checks passed")

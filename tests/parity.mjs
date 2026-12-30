@@ -10,7 +10,7 @@ const file = installed
   : process.argv[2];
 const module = new WebAssembly.Module(readFileSync(file));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
-const { symbols, cases, model, unseen, reductions, expHashes, expChecks } =
+const { symbols, cases, model, unseen, reductions, expHashes, expChecks, orderChecks } =
   JSON.parse(readFileSync(0, "utf8"));
 const names = WebAssembly.Module.exports(module)
   .map((e) => e.name)
@@ -23,6 +23,12 @@ assert.equal(math.dot(prepared, prepared), 30);
 prepared.dispose();
 assert.throws(() => math.dot(prepared, prepared));
 for (const invalid of [
+  () => math.quantile([1, 2], 1.1),
+  () => math.quantile([1, 2], [0.2, NaN]),
+  () => math.percentile([1, 2], 101),
+  () => math.quantile([1, 2], 0.5, 2, 2, "linear", [1, 2]),
+  () => math.quantile([1, 2], 0.5, 2, 2, "inverted_cdf", [0, 0]),
+  () => math.median([1, 2], 2, 3),
   () => math.polyval([1], [NaN]),
   () => math.polyval([1e308, 0], new Float64Array(16).fill(2)),
   () => math.scan([1e308, 1e308, 1, 2], 2),
@@ -114,6 +120,25 @@ for (const [input, cols, requests] of reductions) {
     exactCount++;
   }
 }
+function unpack(encoded) {
+  const buf = Buffer.from(encoded, "base64");
+  return new Float64Array(buf.buffer, buf.byteOffset, buf.length / 8);
+}
+let orderCount = 0;
+for (const [input, cols, requests] of orderChecks) {
+  const handle = math.raw.prepare(unpack(input));
+  for (const [name, q, axis, method, weights, expected] of requests) {
+    const actual = q === null
+      ? math[name](handle, cols, axis)
+      : math[name](handle, q, cols, axis, method, weights ?? undefined);
+    const ref = unpack(expected);
+    assert.equal(actual.length, ref.length);
+    for (let i = 0; i < ref.length; i++)
+      assert.equal(actual[i], ref[i], [name, method, axis, cols, i].join(", "));
+    orderCount++;
+  }
+  handle.dispose();
+}
 const own = math.fitRidge([1, 2, 3, 2, 5, 2], [2, 6, 10], 2);
 const predictions = math.predict(unseen, model);
 math.dispose();
@@ -122,6 +147,7 @@ console.log(
   JSON.stringify({
     results,
     exactCount,
+    orderCount,
     expCount,
     predictions: Array.from(predictions),
     model: own,

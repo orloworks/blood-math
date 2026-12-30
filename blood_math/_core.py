@@ -36,8 +36,15 @@ def _bridge(path):
 
 def array(x):
     a = np.asarray(x)
-    if not a.size or a.ndim > 2 or a.dtype.kind not in "fiu":
-        raise ValueError("Expected a nonempty real scalar, vector or matrix")
+    if a.ndim > 2:
+        raise ValueError("Expected a scalar, vector or matrix")
+    return real_array(a)
+
+
+def real_array(x):
+    a = np.asarray(x)
+    if not a.size or a.dtype.kind not in "fiu":
+        raise ValueError("Expected nonempty real data")
     if a.dtype == np.float64 and a.flags.c_contiguous and a.flags.aligned:
         return a
     return np.require(a, dtype=np.float64, requirements=["C", "A"])

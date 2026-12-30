@@ -10,9 +10,10 @@ from ._core import (
     library_path,
     apply as _apply,
     array as _array,
+    real_array as _real_array,
     matrix as _matrix,
 )
-from . import linalg
+from . import linalg, _quantiles
 
 __all__ = [
     "Dense",
@@ -22,6 +23,10 @@ __all__ = [
     "sort",
     "cumsum",
     "cumprod",
+    "cumulative_sum",
+    "cumulative_prod",
+    "moveaxis",
+    "swapaxes",
     "sample",
     "csr_matvec",
     "csr_cg",
@@ -54,6 +59,12 @@ __all__ = [
     "ptp",
     "count_nonzero",
     "polyval",
+    "quantile",
+    "percentile",
+    "median",
+    "nanquantile",
+    "nanpercentile",
+    "nanmedian",
     "abs",
     "sqrt",
     "exp",
@@ -272,6 +283,45 @@ def clip(x, low, high):
     return _apply("clip", x.shape, x, low, high)
 
 
+def _quantile_api(name, flags):
+    def call(
+        a,
+        q,
+        axis=None,
+        out=None,
+        overwrite_input=False,
+        method="linear",
+        keepdims=False,
+        *,
+        weights=None,
+    ):
+        # overwrite_input grants permission to reuse the input. We preserve it.
+        code = _quantiles.METHODS.index(method)
+        return _store(
+            _quantiles.evaluate(a, q, axis, code, keepdims, weights, flags, _fast), out
+        )
+
+    call.__name__ = call.__qualname__ = name
+    call.__doc__ = f"Compute {name} over selected axes in float64. Probability dimensions come first."
+    return call
+
+
+quantile = _quantile_api("quantile", 0)
+percentile = _quantile_api("percentile", 1)
+nanquantile = _quantile_api("nanquantile", 2)
+nanpercentile = _quantile_api("nanpercentile", 3)
+
+
+def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
+    """Middle value or arithmetic mean of the two middle values."""
+    return _store(_quantiles.evaluate(a, 0.5, axis, 13, keepdims, None, 0, _fast), out)
+
+
+def nanmedian(a, axis=None, out=None, overwrite_input=False, keepdims=False):
+    """Compute the median after omitting NaNs in each slice."""
+    return _store(_quantiles.evaluate(a, 0.5, axis, 13, keepdims, None, 2, _fast), out)
+
+
 def _axis(a, axis):
     if axis is None:
         return 2
@@ -363,9 +413,27 @@ def softmax(x, axis=-1):
     return _apply("softmax", x.shape, x, _cols(x), _axis(x, axis))
 
 
-def transpose(x):
-    x = _array(x)
-    return _apply("transpose", x.shape[::-1], x, _cols(x))
+def _copy_permutation(x, view):
+    # NumPy resolves axis numbers on a metadata-only view. Blood gathers the data.
+    strides = tuple(s // x.itemsize for s in view.strides)
+    return gather(x.ravel(), view.shape, strides)
+
+
+def transpose(x, axes=None):
+    x = _real_array(x)
+    if axes is None and x.ndim <= 2:
+        return _apply("transpose", x.shape[::-1], x, _cols(x))
+    return _copy_permutation(x, x.transpose(axes))
+
+
+def moveaxis(a, source, destination):
+    x = _real_array(a)
+    return _copy_permutation(x, np.moveaxis(x, source, destination))
+
+
+def swapaxes(a, axis1, axis2):
+    x = _real_array(a)
+    return _copy_permutation(x, x.swapaxes(axis1, axis2))
 
 
 def matmul(a, b):
@@ -529,6 +597,32 @@ def cumprod(x, axis=None):
     return _rows(x, axis, 1)
 
 
+def _cumulative(x, axis, dtype, out, include_initial, op):
+    if dtype is not None and np.dtype(dtype) != np.float64:
+        raise TypeError("Only float64 accumulation is supported")
+    a = _real_array(x)
+    if axis is None and a.ndim > 1:
+        raise ValueError("An axis is required for multidimensional inputs")
+    axis = 0 if axis is None else index(axis)
+    if not a.ndim:
+        a = a.reshape(1)
+    if a.ndim == 1 and axis in (0, -1) and not include_initial:
+        return _store(_rows(a, None, op), out)
+    moved = np.moveaxis(a, axis, -1)
+    width = moved.shape[-1]
+    shape = (*moved.shape[:-1], width + int(bool(include_initial)))
+    value = _apply("scan", shape, moved, width, op + (4 if include_initial else 0))
+    return _store(np.moveaxis(value, -1, axis), out)
+
+
+def cumulative_sum(x, /, *, axis=None, dtype=None, out=None, include_initial=False):
+    return _cumulative(x, axis, dtype, out, include_initial, 0)
+
+
+def cumulative_prod(x, /, *, axis=None, dtype=None, out=None, include_initial=False):
+    return _cumulative(x, axis, dtype, out, include_initial, 1)
+
+
 # The compiled views handle positional defaults and selected out buffers.
 # Python still handles axis selection, conversions and broadcasting.
 if _fast:
@@ -582,3 +676,25 @@ def linear_predict(x, model):
     if model.shape != (x.shape[1] + 1,):
         raise ValueError("Incompatible model")
     return _apply("linear_predict", (len(x),), x, model)
+
+
+_ALIASES = {
+    "absolute": "abs",
+    "acos": "arccos",
+    "acosh": "arccosh",
+    "asin": "arcsin",
+    "asinh": "arcsinh",
+    "atan": "arctan",
+    "atanh": "arctanh",
+    "deg2rad": "radians",
+    "rad2deg": "degrees",
+    "pow": "power",
+    "true_divide": "divide",
+    "atan2": "arctan2",
+    "amin": "min",
+    "amax": "max",
+    "permute_dims": "transpose",
+}
+for _alias, _target in _ALIASES.items():
+    globals()[_alias] = globals()[_target]
+__all__.extend(_ALIASES)

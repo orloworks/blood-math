@@ -276,3 +276,60 @@ reuse scratch and output. The second uses fmax for finite inputs and a
 specialized vector dot path for one window. Node runs its own separate timing
 session. Each client verifies full output after every batch. Timing reports
 use the median of 15 batches. Compare Python with Python for adoption decisions.
+
+## Quantiles and NumPy inventory
+
+Use Python 3.13, the versions in `requirements.txt` and the thread limits
+above. The following command runs one example for each matching callable in
+the public NumPy and NumPy linalg export lists, excluding classes. The CSV
+distinguishes aliases, exact outputs, tolerance checks and matrix factorizations.
+A passing example says nothing about untested dtypes, signatures or layouts.
+
+```sh
+PYTHONPATH=. python3 benchmarks/numpy_coverage.py build/numpy-coverage.csv
+```
+
+Run `scripts/check.sh` after the release build, and save each machine's
+`build/packages` under `$results/mac/packages` or `$results/linux/packages`.
+Set `host` to `mac` or `linux`. Use an absolute path for `results` and
+run these commands from the repository root. Use a fresh directory per host.
+
+```sh
+mkdir -p "$results/$host"
+cp -R build/packages "$results/$host/"
+unzip -q build/packages/*.whl -d "$results/$host/wheel"
+tar -xzf build/packages/*.tgz -C "$results/$host"
+export PYTHONPATH="$results/$host/wheel"
+unset BLOOD_MATH_LIBRARY BLOOD_MATH_DISABLE_FAST BLOOD_BRIDGE_DISABLE_FAST
+
+# Generate once. Transfer both directories unchanged to the other host.
+python3 benchmarks/order_stats.py --corpus "$results/corpus" --generate
+python3 benchmarks/weighted_boundaries.py --corpus "$results/boundaries" --generate
+
+# Run on both machines using the shared bytes.
+dir="$results/$host"
+python3 benchmarks/order_stats.py "$dir/order-1.json" --js "$dir/package" --corpus "$results/corpus"
+python3 benchmarks/order_stats.py "$dir/order-2.json" --js "$dir/package" --corpus "$results/corpus" --seed 2944 --reverse
+python3 benchmarks/weighted_boundaries.py --js "$dir/package" --corpus "$results/boundaries" > "$dir/boundaries.csv" 2> "$dir/stress.log"
+
+# Collect both hosts' packages and JSON files under one results directory.
+python3 benchmarks/verify_order_stats.py "$results" --csv "$results/ratios.csv"
+```
+
+Each timed workload compares public Python calls, including their output
+allocations. Each size uses the same normal input and uniform positive
+weights for both libraries. Missing-data cases replace every seventh value
+starting at index three. Three warmups precede eleven alternating batches.
+Checks outside the timer compare shape, dtype and the final output of each
+batch, then replay the input in the packaged Wasm module. Only Python calls
+are timed. A speed ratio above one favors Blood. A case wins only if both
+seeds on both hosts have a lower median and exact results. The verifier
+recomputes medians, checks package and input digests, and rejects an incomplete
+grid. These measurements cover eight workloads and sixteen sizes, with
+scalar or three-element probabilities on flat arrays.
+
+The separate boundary test uses six distributions and five weight patterns.
+It checks the same observations in scalar and vector calls on native and
+Wasm. It reconstructs both tie orders and computes an exact integer-weight
+answer at any disputed threshold. The CSV records every disagreement with
+NumPy, including the hexadecimal probability and which result is exact.
