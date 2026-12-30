@@ -10,7 +10,7 @@ const file = installed
   : process.argv[2];
 const module = new WebAssembly.Module(readFileSync(file));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
-const { symbols, cases, model, unseen, reductions, expHashes, expChecks, orderChecks } =
+const { symbols, cases, model, unseen, reductions, expHashes, expChecks, orderChecks, nanChecks } =
   JSON.parse(readFileSync(0, "utf8"));
 const names = WebAssembly.Module.exports(module)
   .map((e) => e.name)
@@ -124,6 +124,50 @@ function unpack(encoded) {
   const buf = Buffer.from(encoded, "base64");
   return new Float64Array(buf.buffer, buf.byteOffset, buf.length / 8);
 }
+let nanCount = 0;
+for (const [input, cols, requests] of nanChecks) {
+  const x = math.raw.prepare(unpack(input));
+  for (const [name, axis, options, expected] of requests) {
+    const run = () => {
+      if (name === "nancumsum" || name === "nancumprod")
+        return math[name](x, axis === 2 ? x.length : cols);
+      if ("initial" in options || "mean" in options || "where" in options)
+        return math.nanReduce(name, x, cols, axis, options);
+      return math.reduce(name, x, cols, axis, options.ddof ?? 0);
+    };
+    if (expected === null) assert.throws(run, RangeError);
+    else {
+      const actual = run(), ref = unpack(expected);
+      assert.equal(actual.length, ref.length);
+      for (let i = 0; i < ref.length; i++)
+        assert.equal(actual[i], ref[i], [name, axis, cols, i].join(", "));
+    }
+    nanCount++;
+  }
+  x.dispose();
+}
+for (const name of ["nanmin", "nanmax", "nanargmin", "nanargmax"]) {
+  const x = new Float64Array(65).fill(NaN);
+  x[32] = 4;
+  x[33] = Infinity;
+  assert.throws(() => math.reduce(name, x), RangeError);
+}
+for (const [name, sign] of [["nanmin", -1], ["nanmax", 1]]) {
+  const x = new Float64Array(4097);
+  new BigUint64Array(x.buffer).fill(0x7ff0000000000001n);
+  x[0] = -1;
+  x[1] = 1;
+  x[512] = 2 * sign;
+  assert.equal(math.reduce(name, x)[0], 2 * sign);
+  x[512] = -sign * Infinity;
+  assert.throws(() => math.reduce(name, x), RangeError);
+  x.fill(0);
+  x[4096] = -0;
+  assert.equal(math.reduce(name, x)[0], 0 * sign);
+}
+assert.throws(() => math.nanReduce("nanmin", [1,2], 2, 2, { where: [1,0] }), RangeError);
+assert.throws(() => math.nanReduce("nanvar", [1,2], 2, 2, { where: [1,2] }), RangeError);
+assert.throws(() => math.reduce("nanmean", [NaN], 1, 2, 0, "stable"), RangeError);
 let orderCount = 0;
 for (const [input, cols, requests] of orderChecks) {
   const handle = math.raw.prepare(unpack(input));
@@ -148,6 +192,7 @@ console.log(
     results,
     exactCount,
     orderCount,
+    nanCount,
     expCount,
     predictions: Array.from(predictions),
     model: own,

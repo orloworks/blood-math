@@ -1,7 +1,7 @@
 # Blood Math 0.1 alpha
 
-Numerical inputs must be nonempty and finite, except that the six order
-statistics below accept NaNs in the data. Native slices and Wasm
+Numerical inputs must be nonempty and finite, except that the order statistics
+and NaN-aware operations below accept NaNs in the data. Native slices and Wasm
 arrays hold float64 numbers in row-major order. Pass lengths in elements.
 Python accepts real integer and floating arrays and converts them to
 contiguous float64. Integer conversion may round values above 2^53.
@@ -56,6 +56,67 @@ For `polyval`, pass a nonempty vector of coefficients. For example,
 gives a constant. Python preserves the shape of x. The native symbol
 `bm_polyval` takes the coefficient slice before the input and output slices.
 All coefficients, inputs and results must be finite.
+
+## NaN-aware reductions and scans
+
+These functions accept nonempty real arrays, including NaNs. They compute
+in float64. The default axis reduces the entire input. Cumulative calls
+flatten first when the axis is omitted. Other operations, including the
+ordinary reductions, retain their existing finite-input checks.
+
+```python
+x = np.array([[np.nan, 2., 4.], [7., np.nan, 7.]])
+bm.nanmean(x, axis=1)                   # [3., 7.]
+bm.nanvar(x, axis=1, ddof=1)            # [2., 0.]
+bm.nanargmax(x, axis=1)                 # [2, 0]
+bm.nancumsum(x, axis=1)                 # [[0., 2., 6.], [7., 7., 14.]]
+bm.nansum(x, where=[[True, True, False]])  # 9.
+```
+
+| Python name and raw code | Result for an all-NaN slice without an initial value |
+| --- | --- |
+| `nansum` (0), `nanprod` (8) | 0 and 1, respectively |
+| `nanmean` (1) | NaN and a Python RuntimeWarning |
+| `nanvar` (2), `nanstd` (3) | NaN and a Python RuntimeWarning when the number of valid observations minus ddof is nonpositive |
+| `nanmin` (4), `nanmax` (5) | NaN and a Python RuntimeWarning |
+| `nanargmin` (6), `nanargmax` (7) | ValueError in Python, RangeError in JS and status −3 in Blood |
+| `nancumsum`, `nancumprod` (scan codes 6 and 7) | One output per input with each NaN replaced by 0 or 1, respectively |
+
+Python accepts negative axes, `out` and n-dimensional inputs. Reductions
+accept `keepdims`. Index operations and scans take a single axis. Other
+reductions accept tuples of distinct axes and a broadcastable boolean
+`where` mask. Sum, product, min and max accept a finite scalar `initial`.
+Min and max require it when filtering by a mask. The optional `dtype` on
+sum, product, mean, variance, standard deviation and scans is float64 only.
+Index results use `np.intp` and refer to the first matching position in the
+original slice. Supply a writable, aligned C-contiguous output of the exact
+result shape and dtype. The adapter computes the result before copying it.
+
+Variance and standard deviation use the count of selected, non-NaN values
+in each group. They accept finite real `ddof`, including fractional values,
+or `correction` with the default ddof. Supply an optional `mean` broadcastable
+to the result shape with reduced dimensions retained. An all-missing slice
+with negative ddof gives zero. Infinities in selected data and arithmetic
+overflow are outside the supported range. Min and max prefer negative and
+positive zero, respectively, when both signs tie. NumPy builds can disagree
+on the sign of such a zero. NaN payloads and warning counts are unspecified.
+
+In JS, use `math.reduce("nanmean", x, cols, axis)` or
+`math.nanReduce("nanstd", x, cols, axis, { ddof: 1, mean })`.
+The latter also accepts `where` and `initial`. Pass a flattened 0/1 mask
+matching the input and one mean per group. Use `math.nancumsum(x, width)`
+and `math.nancumprod(x, width)` for scans. Omitting width scans the entire
+array. All JS results, including indices, are Float64Arrays.
+
+`bm_nan_reduce` takes data, columns, axis, operation and float64 ddof.
+Use axis 0 for columns, 1 for rows, 2 for all data. Output capacity is the
+number of groups. `bm_nan_reduce_ex` takes additional mask, mean, block
+width, initial and flag arguments in [contract order](dense.json). Set
+bits 0, 1 and 2 to enable the initial value, supplied means and mask,
+respectively. The adapters use a one-element placeholder for disabled
+buffers. Use width zero for normal reductions. For folded, disjoint Python
+axes, a nonzero width sets how many contiguous observations enter each
+pairwise sum. It must divide the group length.
 
 ## Quantiles, percentiles and medians
 

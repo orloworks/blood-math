@@ -15,6 +15,7 @@ from scipy.spatial.distance import cdist
 import blood_math as bm
 from exp_reference import exp_reference, reference_name
 import quantiles
+import nan_reductions
 
 rng = np.random.default_rng(8301)
 cases = []
@@ -775,11 +776,15 @@ for name, js_name in (
         with np.testing.assert_raises((ValueError, TypeError)):
             bad()
 
+nan_reductions.check_api(raw)
+nan_checks = nan_reductions.fixtures(packed)
+names.update(("nan_reduce", "nan_reduce_ex"))
 quantiles.check_api(raw)
 order_checks = quantiles.fixtures(packed)
 names.update(("quantile", "quantiles", "weighted_quantiles"))
 query = dict(
     orderChecks=order_checks,
+    nanChecks=nan_checks,
     expChecks=exp_checks,
     expHashes=exp_hashes,
     reductions=reductions,
@@ -798,6 +803,8 @@ for i, (verify, result) in enumerate(zip(checks, response["results"], strict=Tru
         verify(np.asarray(result))
     except AssertionError as exc:
         raise AssertionError(f"Wasm check {i}, operation {cases[i][0]}") from exc
+assert response["nanCount"] == sum(len(row[2]) for row in nan_checks)
+print(f"{response['nanCount']} NaN-aware NumPy checks passed on native and Wasm")
 assert response["orderCount"] == sum(len(row[2]) for row in order_checks)
 print(
     f"{response['orderCount']} NumPy quantile, percentile and median comparisons passed on native and Wasm"

@@ -655,6 +655,78 @@
         ]
       ],
       "result": "buffer"
+    },
+    "nan_reduce": {
+      "symbol": "bm_nan_reduce",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ],
+        [
+          "op",
+          "u32"
+        ],
+        [
+          "ddof",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "nan_reduce_ex": {
+      "symbol": "bm_nan_reduce_ex",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "mask",
+          "vector"
+        ],
+        [
+          "means",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ],
+        [
+          "op",
+          "u32"
+        ],
+        [
+          "ddof",
+          "f64"
+        ],
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "initial",
+          "f64"
+        ],
+        [
+          "flags",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
     }
   }
 }

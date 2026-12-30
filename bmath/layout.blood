@@ -46,7 +46,24 @@ pub fn gather(x: [f64], shape: [f64], strides: [f64], offset: u32, dtype: u32, m
 pub fn scan(x: [f64], width: u32, op: u32, mut out: [f64]) -> i32 {
     let p = width.to_u64()
     if p == 0 || x.len() == 0 || x.len()%p != 0 { return -1 }
-    if op > 5 { return -3 }
+    if op > 7 { return -3 }
+    if op >= 6 {
+        if x.len() != out.len() { return -1 }
+        let identity = if op == 6 { 0.0 } else { 1.0 }
+        for r in 0..(x.len()/p) {
+            let i = r*p
+            let acc = if x[i] == x[i] { x[i] } else { identity }
+            out[i] = acc
+            for j in 1..p {
+                let v = x[i+j]
+                let b = if v == v { v } else { identity }
+                acc = if op == 6 { acc+b } else { acc*b }
+                out[i+j] = acc
+            }
+            if !std.f64.is_finite(acc) { return -2 }
+        }
+        return 1
+    }
     if op >= 4 {
         if out.len() != x.len()+x.len()/p { return -1 }
         for r in 0..(x.len()/p) {

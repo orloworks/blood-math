@@ -8,8 +8,8 @@ WebAssembly module. The included Ridge example trains on either target and
 exchanges fitted parameters as JSON.
 
 **Experimental, 0.1.0 alpha.** This release covers nonempty real scalars,
-vectors and matrices. Quantiles, axis permutations and the new cumulative
-functions also accept higher-rank arrays in Python. The library follows a
+vectors and matrices. Quantiles, NaN-aware reductions, axis permutations and
+the new cumulative functions also accept higher-rank arrays in Python. The library follows a
 subset of NumPy conventions. It also
 includes strided gathers, CSR products, conjugate gradients, seeded
 sampling and single-output linear models. General N-dimensional
@@ -27,8 +27,16 @@ ran faster on both machines across two sweeps. Each timed output matched
 NumPy bit for bit. Stress tests found differences at weighted cutoffs with
 ties. The benchmark reports these separately.
 
+For [eleven NaN-aware operations](benchmarks/nan), Blood Math won 459 of
+462 cases in every run. All 3,696 native and Wasm comparisons matched
+NumPy bit for bit. The three remaining cases were nanmin and nanmax at
+1,048,579 elements, where either library can win.
+
 Run the [NumPy inventory and order-statistic checks](benchmarks/MEASURE.md#quantiles-and-numpy-inventory)
 to see which public names have a tested example. See the [numerical limits](API.md#quantiles-percentiles-and-medians).
+
+For kernel development, see [Writing fast numerical kernels in Blood](PERFORMANCE.md)
+and its [pre-merge checklist](PERFORMANCE.md#before-merging-a-kernel).
 
 ## What works
 
@@ -37,6 +45,7 @@ to see which public names have a tested example. See the [numerical limits](API.
 | Arrays | Scalar, row and column broadcasting, arithmetic, comparisons by minimum and maximum, powers, polynomial evaluation, transpose, clipping |
 | Transforms | Exponential, logarithm, log1p, expm1, sine, cosine, tanh, sigmoid, softmax |
 | Reductions | Sum, mean, variance and standard deviation in NumPy or stable order, norm, extrema, first extremum indices, nonzero counts, peak-to-peak range, log-sum-exp |
+| [NaN-aware operations](API.md#nan-aware-reductions-and-scans) | Sum, product, mean, variance, standard deviation, min, max, first extremum indices and cumulative sum and product |
 | [Order statistics](API.md#quantiles-percentiles-and-medians) | Quantile, percentile, median and their NaN-skipping forms, all 13 quantile methods, weights for inverted CDF |
 | Scans and layout | Cumulative sum and product with optional initial identity, axis permutations and strided gathers |
 | Matrix operations | Dot product, matrix multiplication, Gram matrix, covariance, pairwise Euclidean distances |
@@ -45,7 +54,7 @@ to see which public names have a tested example. See the [numerical limits](API.
 
 The [Blood library](bmath) has no FFI or capability requirements. It uses
 the [portable BLAS provider](blas) from upstream Blood. A separate [bridge](bridge)
-exports 33 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
+exports 35 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
 generates checked adapters from [one contract](dense.json).
 
 ## Use from Blood

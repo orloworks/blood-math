@@ -72,7 +72,24 @@ export type Binary =
   | "logical_and"
   | "logical_or"
   | "logical_xor";
+export type NanReduction =
+  | "nansum"
+  | "nanmean"
+  | "nanvar"
+  | "nanstd"
+  | "nanmin"
+  | "nanmax"
+  | "nanargmin"
+  | "nanargmax"
+  | "nanprod";
+export interface NanOptions {
+  ddof?: number;
+  where?: Vector;
+  mean?: Vector;
+  initial?: number;
+}
 export type Reduction =
+  | NanReduction
   | "amin"
   | "amax"
   | "sum"
@@ -121,6 +138,15 @@ export interface BloodMath {
   ): Float64Array;
   cumulativeSum(x: Vector, width?: number, includeInitial?: boolean): Float64Array;
   cumulativeProd(x: Vector, width?: number, includeInitial?: boolean): Float64Array;
+  nanReduce(
+    op: NanReduction,
+    x: Vector,
+    cols?: number,
+    axis?: 0 | 1 | 2,
+    options?: NanOptions,
+  ): Float64Array;
+  nancumsum(x: Vector, width?: number): Float64Array;
+  nancumprod(x: Vector, width?: number): Float64Array;
   scan(x: Vector, width?: number, op?: 0 | 1 | 2 | 3): Float64Array;
   sortRows(x: Vector, width?: number): Float64Array;
   sample(

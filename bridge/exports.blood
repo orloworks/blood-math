@@ -168,3 +168,13 @@ pub fn quantiles(x: [f64], q: [f64], cols: u32, axis: u32, method: u32, flags: u
 pub fn weighted_quantiles(x: [f64], q: [f64], weights: [f64], cols: u32, axis: u32, flags: u32, mut out: [f64]) -> i32 {
     bmath.weighted_quantiles(x, q, weights, cols, axis, flags, mut out)
 }
+
+@export("bm_nan_reduce")
+pub fn nan_reduce(x: [f64], cols: u32, axis: u32, op: u32, ddof: f64, mut out: [f64]) -> i32 {
+    bmath.nan_reduce(x, cols, axis, op, ddof, mut out)
+}
+
+@export("bm_nan_reduce_ex")
+pub fn nan_reduce_ex(x: [f64], mask: [f64], means: [f64], cols: u32, axis: u32, op: u32, ddof: f64, width: u32, initial: f64, flags: u32, mut out: [f64]) -> i32 {
+    bmath.nan_reduce_ex(x, mask, means, cols, axis, op, ddof, width, initial, flags, mut out)
+}

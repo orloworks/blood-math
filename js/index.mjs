@@ -78,6 +78,17 @@ const reductions = [
   "ptp",
   "count_nonzero",
 ];
+const nanReductions = [
+  "nansum",
+  "nanmean",
+  "nanvar",
+  "nanstd",
+  "nanmin",
+  "nanmax",
+  "nanargmin",
+  "nanargmax",
+  "nanprod",
+];
 const quantileMethods = [
   "linear", "lower", "higher", "nearest", "midpoint", "inverted_cdf",
   "averaged_inverted_cdf", "closest_observation", "interpolated_inverted_cdf",
@@ -166,6 +177,18 @@ export function createMath(module, { expProfile = "auto" } = {}) {
       throw RangeError(name + " failed with status " + result.status);
     return result.values;
   }
+  function nanReduce(op, x, cols = x.length, axis = 2, options = {}) {
+    const { ddof = 0, where, mean, initial } = options;
+    const n = rows(x, cols);
+    if (![0, 1, 2].includes(axis)) throw RangeError("Invalid reduction axis");
+    const length = axis === 0 ? cols : axis === 1 ? n : 1;
+    const id = code(nanReductions, op);
+    const flags = (initial !== undefined ? 1 : 0) |
+      (mean !== undefined ? 2 : 0) | (where !== undefined ? 4 : 0);
+    if (!flags) return call("nanReduce", length, x, cols, axis, id, ddof);
+    return call("nanReduceEx", length, x, where ?? [0], mean ?? [0],
+      cols, axis, id, ddof, 0, initial ?? 0, flags);
+  }
   function order(x, q, cols, axis, method, flags, weights) {
     const n = rows(x, cols);
     if (![0, 1, 2].includes(axis)) throw RangeError("Invalid quantile axis");
@@ -212,6 +235,13 @@ export function createMath(module, { expProfile = "auto" } = {}) {
         offset,
         dtype,
       );
+    },
+    nanReduce,
+    nancumsum(x, width = x.length) {
+      return call("scan", x.length, x, width, 6);
+    },
+    nancumprod(x, width = x.length) {
+      return call("scan", x.length, x, width, 7);
     },
     scan(x, width = x.length, op = 0) {
       return call("scan", x.length, x, width, op);
@@ -298,6 +328,10 @@ export function createMath(module, { expProfile = "auto" } = {}) {
       return call("clip", x.length, x, low, high);
     },
     reduce(op, x, cols = x.length, axis = 2, ddof = 0, method = "numpy") {
+      if (nanReductions.includes(op)) {
+        if (method !== "numpy") throw RangeError("Invalid reduction method");
+        return nanReduce(op, x, cols, axis, { ddof });
+      }
       const id = code(reductions, op);
       if (method !== "numpy" && (method !== "stable" || id > 3))
         throw RangeError("Invalid reduction method");

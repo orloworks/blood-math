@@ -333,3 +333,35 @@ It checks the same observations in scalar and vector calls on native and
 Wasm. It reconstructs both tie orders and computes an exact integer-weight
 answer at any disputed threshold. The CSV records every disagreement with
 NumPy, including the hexadecimal probability and which result is exact.
+
+## NaN-aware reductions
+
+Use the same versions and thread limits as the quantile benchmark. Run
+`scripts/check.sh` to produce the native wheel and npm package. Set
+`results` to an absolute directory and `host` to `mac` or `linux`. Start
+from the repository root with a fresh results directory on each host.
+On Linux run the timings on a single available CPU with taskset.
+
+```sh
+dir="$results/$host"
+mkdir -p "$dir" "$results/repeat/$host"
+cp -R build/packages "$dir/"
+unzip -q "$dir"/packages/*.whl -d "$dir/wheel"
+tar -xzf "$dir"/packages/*.tgz -C "$dir"
+export PYTHONPATH="$dir/wheel"
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+unset BLOOD_MATH_LIBRARY BLOOD_MATH_DISABLE_FAST BLOOD_BRIDGE_DISABLE_FAST
+for dest in "$dir" "$results/repeat/$host"; do
+  python3 benchmarks/nan_reductions.py "$dest/nan-1.json" --js "$dir/package"
+  python3 benchmarks/nan_reductions.py "$dest/nan-2.json" --js "$dir/package" --seed 2944 --reverse
+done
+
+# After collecting the two hosts under one results directory
+python3 benchmarks/verify_nan.py "$results" --repeat --csv "$results/results.csv"
+```
+
+The generator uses uniform fractions and binary scaling. The verifier
+requires the same input and output hashes across both hosts and repeats.
+It checks the timing medians, operation order, complete grid and actual
+wheel and Wasm hashes. See [the checked-in results](nan) for the precise
+scoring rule and limits.

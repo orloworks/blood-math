@@ -13,7 +13,7 @@ from ._core import (
     real_array as _real_array,
     matrix as _matrix,
 )
-from . import linalg, _quantiles
+from . import linalg, _quantiles, _nan
 
 __all__ = [
     "Dense",
@@ -65,6 +65,17 @@ __all__ = [
     "nanquantile",
     "nanpercentile",
     "nanmedian",
+    "nansum",
+    "nanprod",
+    "nanmean",
+    "nanvar",
+    "nanstd",
+    "nanmin",
+    "nanmax",
+    "nanargmin",
+    "nanargmax",
+    "nancumsum",
+    "nancumprod",
     "abs",
     "sqrt",
     "exp",
@@ -320,6 +331,104 @@ def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
 def nanmedian(a, axis=None, out=None, overwrite_input=False, keepdims=False):
     """Compute the median after omitting NaNs in each slice."""
     return _store(_quantiles.evaluate(a, 0.5, axis, 13, keepdims, None, 2, _fast), out)
+
+
+def nansum(
+    a, axis=None, dtype=None, out=None, keepdims=False, initial=None, where=True
+):
+    return _nan.reduce(
+        a, axis, 0, out, keepdims, _fast, dtype, initial=initial, where=where
+    )
+
+
+def nanprod(
+    a, axis=None, dtype=None, out=None, keepdims=False, initial=None, where=True
+):
+    return _nan.reduce(
+        a, axis, 8, out, keepdims, _fast, dtype, initial=initial, where=where
+    )
+
+
+def nanmean(a, axis=None, dtype=None, out=None, keepdims=False, *, where=True):
+    return _nan.reduce(a, axis, 1, out, keepdims, _fast, dtype, where=where)
+
+
+def nanvar(
+    a,
+    axis=None,
+    dtype=None,
+    out=None,
+    ddof=0,
+    keepdims=False,
+    *,
+    where=True,
+    mean=None,
+    correction=None,
+):
+    return _nan.reduce(
+        a,
+        axis,
+        2,
+        out,
+        keepdims,
+        _fast,
+        dtype,
+        ddof,
+        where=where,
+        mean=mean,
+        correction=correction,
+    )
+
+
+def nanstd(
+    a,
+    axis=None,
+    dtype=None,
+    out=None,
+    ddof=0,
+    keepdims=False,
+    *,
+    where=True,
+    mean=None,
+    correction=None,
+):
+    return _nan.reduce(
+        a,
+        axis,
+        3,
+        out,
+        keepdims,
+        _fast,
+        dtype,
+        ddof,
+        where=where,
+        mean=mean,
+        correction=correction,
+    )
+
+
+def nanmin(a, axis=None, out=None, keepdims=False, initial=None, where=True):
+    return _nan.reduce(a, axis, 4, out, keepdims, _fast, initial=initial, where=where)
+
+
+def nanmax(a, axis=None, out=None, keepdims=False, initial=None, where=True):
+    return _nan.reduce(a, axis, 5, out, keepdims, _fast, initial=initial, where=where)
+
+
+def nanargmin(a, axis=None, out=None, *, keepdims=False):
+    return _nan.reduce(a, axis, 6, out, keepdims, _fast)
+
+
+def nanargmax(a, axis=None, out=None, *, keepdims=False):
+    return _nan.reduce(a, axis, 7, out, keepdims, _fast)
+
+
+def nancumsum(a, axis=None, dtype=None, out=None):
+    return _nan.scan(a, axis, dtype, out, 6)
+
+
+def nancumprod(a, axis=None, dtype=None, out=None):
+    return _nan.scan(a, axis, dtype, out, 7)
 
 
 def _axis(a, axis):
@@ -628,6 +737,8 @@ def cumulative_prod(x, /, *, axis=None, dtype=None, out=None, include_initial=Fa
 if _fast:
     exp = _fast._wrap(exp)
     add = _fast._wrap(add)
+    nancumsum = _fast._wrap(nancumsum)
+    nancumprod = _fast._wrap(nancumprod)
     cumsum = _fast._wrap(cumsum)
     cumprod = _fast._wrap(cumprod)
     count_nonzero = _fast._wrap(count_nonzero)

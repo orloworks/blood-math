@@ -64,6 +64,17 @@ for shape in [(), (1,), (7,), (128,), (1, 8), (5, 3), (4097,)]:
         "any",
         "all",
         "count_nonzero",
+        "nansum",
+        "nanmean",
+        "nanvar",
+        "nanstd",
+        "nanmin",
+        "nanmax",
+        "nanargmin",
+        "nanargmax",
+        "nanprod",
+        "nancumsum",
+        "nancumprod",
         "sort",
         "cumsum",
         "cumprod",
@@ -110,6 +121,26 @@ compare(bm.add, x, x[:2])
 compare(bm.add, x, x.reshape(3, 4))
 compare(bm.polyval, x.reshape(3, 4), x)
 compare(bm.var, x, ddof=False)
+missing = np.array([np.nan, 42.0, np.nan, -1.0, 42.0])
+for fn in (
+    bm.nanargmin,
+    bm.nanargmax,
+    bm.nanmin,
+    bm.nanmax,
+    bm.nansum,
+    bm.nanmean,
+    bm.nanvar,
+    bm.nanstd,
+    bm.nanprod,
+    bm.nancumsum,
+    bm.nancumprod,
+):
+    compare(fn, missing)
+    compare(fn, missing[::-1])
+    compare(fn, missing.astype(np.float32))
+    compare(fn, missing, axis=0)
+    compare(fn, a=missing)
+
 for v in (np.nan, np.inf, -np.inf):
     bad = np.array([v, 0.0, 1.0])
     for f in (bm.sum, bm.std, bm.exp, bm.sort, bm.cumsum, bm.count_nonzero):

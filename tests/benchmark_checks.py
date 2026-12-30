@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from public import differences, trial, verify_adapter  # noqa: E402
 from verify_bridge import validate  # noqa: E402
+from verify_nan import validate as validate_nan  # noqa: E402
 from verify_order_stats import validate as validate_order  # noqa: E402
 
 zero = np.float64(0)
@@ -89,4 +90,15 @@ for changed_fields in (
 ):
     with np.testing.assert_raises(ValueError):
         validate_order(dict(order, **changed_fields))
+nan_row = dict(order, name="nanmean", profile="periodic", size=8, missing=1)
+assert validate_nan(nan_row)[0] == ("nanmean", 8, "periodic")
+for overrides in (
+    dict(missing=0),
+    dict(profile="complete"),
+    dict(inputs=[]),
+    dict(name="mean"),
+    dict(native_sha256="0" * 64),
+):
+    with np.testing.assert_raises(ValueError):
+        validate_nan(dict(nan_row, **overrides))
 print("Benchmark bit, shape, dtype, adapter, reduction and shortcut checks passed")

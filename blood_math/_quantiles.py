@@ -1,12 +1,11 @@
 """Translate NumPy axes and probability shapes to the Blood order-statistic ABI."""
 
 from math import prod
-from operator import index
 import warnings
 
 import numpy as np
 
-from ._core import apply, real_array
+from ._core import apply, normalize_axes, real_array
 
 METHODS = (
     "linear",
@@ -23,22 +22,6 @@ METHODS = (
     "median_unbiased",
     "normal_unbiased",
 )
-
-
-def _axes(ndim, axis):
-    if axis is None:
-        return tuple(range(ndim))
-    axes = axis if isinstance(axis, tuple) else (axis,)
-    normalized = []
-    for item in axes:
-        i = index(item)
-        if not -ndim <= i < ndim:
-            raise ValueError("Axis out of bounds")
-        i %= ndim
-        if i in normalized:
-            raise ValueError("Repeated axis")
-        normalized.append(i)
-    return tuple(normalized)
 
 
 def _warn_nan():
@@ -61,7 +44,7 @@ def evaluate(a, q, axis, method, keepdims, weights, flags, fast):
     x, probs = real_array(a), real_array(q)
     if method == 0 and not flags & 1 and np.asarray(q).dtype.kind in "iu":
         method = 1
-    axes = _axes(x.ndim, axis)
+    axes = normalize_axes(x.ndim, axis)
     # Fold in storage order, even when the caller specifies reversed axes.
     # Shared weights arrive in the caller's axis order, full weights do not.
     reduced = tuple(sorted(axes))

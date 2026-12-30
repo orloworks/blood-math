@@ -3,6 +3,7 @@
 from functools import lru_cache
 import math
 import os
+from operator import index
 from pathlib import Path
 import sys
 
@@ -50,6 +51,22 @@ def real_array(x):
     return np.require(a, dtype=np.float64, requirements=["C", "A"])
 
 
+def normalize_axes(ndim, axis):
+    if axis is None:
+        return tuple(range(ndim))
+    axes = axis if isinstance(axis, tuple) else (axis,)
+    normalized = []
+    for item in axes:
+        i = index(item)
+        if not -ndim <= i < ndim:
+            raise ValueError("Axis out of bounds")
+        i %= ndim
+        if i in normalized:
+            raise ValueError("Repeated axis")
+        normalized.append(i)
+    return tuple(normalized)
+
+
 def matrix(x, *, square=False):
     a = array(x)
     if a.ndim != 2 or (square and a.shape[0] != a.shape[1]):
@@ -58,6 +75,8 @@ def matrix(x, *, square=False):
 
 
 def check_status(name, status):
+    if status == -3 and name == "nan_reduce":
+        raise ValueError("All-NaN slice encountered or invalid reduction parameters")
     if status == -4:
         raise np.linalg.LinAlgError(f"{name} failed to converge")
     if status == -3 and name in ("cholesky", "solve", "solve_spd", "eigh"):
