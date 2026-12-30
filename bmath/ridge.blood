@@ -1,0 +1,125 @@
+namespace bmath
+
+// Estimate the mean of a strided column with a compensated sum of differences.
+priv fn column_mean(x: [f64], width: u64, col: u64) -> f64 {
+    let n = x.len()/width
+    let base = x[col]
+    let total = 0.0
+    let error = 0.0
+    for i in 0..n {
+        let v = (x[i*width+col]-base)-error
+        let t = total+v
+        error = (t-total)-v
+        total = t
+    }
+    base + total/n.to_f64()
+}
+
+// Return packed column means and effective standard deviations (ddof=0).
+priv fn scale_into(x: [f64], p: u64, mut out: [f64]) -> i32 {
+    let n = x.len()/p
+    let count = n.to_f64()
+    let bound = count * 2.220446049250313e-16
+    for j in 0..p {
+        let center = column_mean(x,p,j)
+        let sum = 0.0
+        let sq = 0.0
+        for i in 0..n {
+            let residual = x[i*p+j]-center
+            sum += residual
+            sq += residual*residual
+        }
+        let variance = (sq - sum/count*sum)/count
+        if !std.f64.is_finite(variance) || !std.f64.is_finite(center) { return -2 }
+        let tol = bound*center
+        out[j] = center
+        out[p+j] = if variance <= bound*variance+tol*tol { 1.0 } else { std.f64.sqrt(variance) }
+    }
+    1
+}
+
+pub fn scale_fit(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || out.len() != 2*p { return -1 }
+    scale_into(x,p,mut out)
+}
+
+/// Fit dense StandardScaler + single-output Ridge with an unpenalized intercept.
+/// Model layout is means[p], scales[p], standardized coefficients[p], intercept.
+pub fn train(x: [f64], y: [f64], cols: u32, alpha: f64, mut out: [f64]) -> i32 {
+    fit_ridge(x,y,cols,alpha,true,mut out)
+}
+
+/// Same pipeline with the upstream reference matrix product as a benchmark control.
+pub fn train_reference(x: [f64], y: [f64], cols: u32, alpha: f64, mut out: [f64]) -> i32 {
+    fit_ridge(x,y,cols,alpha,false,mut out)
+}
+
+priv fn fit_ridge(x: [f64], y: [f64], cols: u32, alpha: f64, blocked: bool, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    let n = y.len()
+    if p == 0 || p > 1024 || n == 0 || x.len() > 8388608 || x.len()%p != 0 || x.len()/p != n || out.len() != 3*p+1 { return -1 }
+    if !std.f64.is_finite(alpha) || alpha <= 0.0 { return -3 }
+    let status = scale_into(x,p,mut out)
+    if status != 1 { return status }
+    let bias = column_mean(y,1,0)
+    if !std.f64.is_finite(bias) { return -2 }
+    let centered: Vec<f64> = Vec.filled(n,0.0)
+    let z: Vec<f64> = Vec.filled(x.len(),0.0)
+    for i in 0..n {
+        centered[i] = y[i]-bias
+        for j in 0..p { z[i*p+j] = (x[i*p+j]-out[j])/out[p+j] }
+    }
+    // sklearn's Ridge centers the standardized inputs again when fitting an intercept.
+    let shift: Vec<f64> = Vec.filled(p,0.0)
+    for j in 0..p {
+        shift[j] = column_mean(z.view_of(),p,j)
+        for i in 0..n { z[i*p+j] -= shift[j] }
+    }
+    let a: Vec<f64> = Vec.filled(p*p,0.0)
+    let b: Vec<f64> = Vec.filled(p,0.0)
+    let gram_status = if blocked { symmetric_gram(z.view_of(),cols,mut a.view_of_mut()) }
+                      else { reference_gram(z.view_of(),cols,mut a.view_of_mut()) }
+    if gram_status != 1 { return gram_status }
+    for j in 0..p { a[j*p+j] += alpha }
+    provide { blas.Ref } {
+        match try blas.Blas.dgemv(.Trans,n,p,1.0,z.view_of(),p,centered.view_of(),1,0.0,mut b.view_of_mut(),1) {
+            .Err(_) => return -1,
+            .Ok(_) => {},
+        }
+    }
+    let solution = factor_solve(mut a.view_of_mut(),mut b.view_of_mut())
+    if solution != 1 { return solution }
+    let intercept = bias
+    for j in 0..p {
+        out[2*p+j] = b[j]
+        intercept -= shift[j]*b[j]
+    }
+    out[3*p] = intercept
+    if finite(out) { 1 } else { -2 }
+}
+
+pub fn predict(x: [f64], model: [f64], mut out: [f64]) -> i32 {
+    if model.len() < 4 || (model.len()-1)%3 != 0 { return -1 }
+    let p = (model.len()-1)/3
+    if p > 1024 || x.len() == 0 || x.len()%p != 0 || out.len() != x.len()/p { return -1 }
+    if !finite(model) { return -2 }
+    for j in 0..p { if model[p+j] <= 0.0 { return -3 } }
+    for i in 0..out.len() {
+        let score = 0.0
+        for j in 0..p { score += ((x[i*p+j]-model[j])/model[p+j])*model[2*p+j] }
+        out[i] = score + model[3*p]
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "train, reuse fitted state, reject invalid shape and penalty" {
+    let state: [f64;4] = [0.0;4]
+    let scores: [f64;2] = [0.0;2]
+    assert train([1.0,3.0],[2.0,6.0],1,2.0,mut state) == 1
+    assert predict([0.0,4.0],state,mut scores) == 1
+    assert scores[0] == 2.0 && scores[1] == 6.0
+    assert train([1.0],[2.0,6.0],1,2.0,mut state) == -1
+    assert train([1.0],[2.0],1,0.0,mut state) == -3
+    assert train([std.f64.INFINITY],[2.0],1,1.0,mut state) == -2
+}

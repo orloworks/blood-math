@@ -1,0 +1,150 @@
+namespace bmath
+
+priv fn finite(x: [f64]) -> bool {
+    for v in x { if !std.f64.is_finite(v) { return false } }
+    true
+}
+
+/// Compute X^T X using Blood's portable reference BLAS. X is row-major.
+priv fn reference_gram(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || out.len() != p*p { return -1 }
+    if !finite(x) { return -2 }
+    provide { blas.Ref } {
+        match try blas.Blas.dgemm(.Trans,.NoTrans,p,p,x.len()/p,1.0,x,p,x,p,0.0,mut out,p) {
+            .Ok(_) => if finite(out) { 1 } else { -2 },
+            .Err(_) => -1,
+        }
+    }
+}
+
+// In-place Cholesky on the lower triangle.
+// A nonpositive pivot is an explicit failure, with no implicit regularization.
+priv fn factor_lower(mut a: [f64], p: u64) -> i32 {
+    for i in 0..p {
+        for j in 0..(i+1) {
+            let v = a[i*p+j]
+            for k in 0..j { v -= a[i*p+k]*a[j*p+k] }
+            if !std.f64.is_finite(v) { return -2 }
+            if i == j {
+                if v <= 0.0 { return -3 }
+                a[i*p+i] = std.f64.sqrt(v)
+            } else { a[i*p+j] = v/a[j*p+j] }
+        }
+    }
+    1
+}
+
+priv fn factor_solve(mut a: [f64], mut b: [f64]) -> i32 {
+    let p = b.len()
+    let code = factor_lower(mut a,p)
+    if code != 1 { return code }
+    for i in 0..p {
+        for j in 0..i { b[i] -= a[i*p+j]*b[j] }
+        b[i] /= a[i*p+i]
+    }
+    let i = p
+    while i > 0 {
+        i -= 1
+        for j in (i+1)..p { b[i] -= a[j*p+i]*b[j] }
+        b[i] /= a[i*p+i]
+    }
+    if finite(b) { 1 } else { -2 }
+}
+
+/// Small dense matrices only. Require exact symmetry at this API boundary.
+pub fn solve_spd(a: [f64], b: [f64], mut out: [f64]) -> i32 {
+    let p = b.len()
+    if p == 0 || p > 1024 || out.len() != p || a.len() != p*p { return -1 }
+    if !finite(a) || !finite(b) { return -2 }
+    let work: Vec<f64> = Vec.filled(p*p,0.0)
+    for i in 0..p {
+        out[i] = b[i]
+        for j in 0..(i+1) {
+            if a[i*p+j] != a[j*p+i] { return -3 }
+            work[i*p+j] = a[i*p+j]
+        }
+    }
+    factor_solve(mut work.view_of_mut(),mut out)
+}
+
+test "Gram and positive definite system" {
+    let g: [f64;4] = [0.0;4]
+    let b: [f64;2] = [0.0;2]
+    assert gram([1.0,2.0,3.0,4.0,5.0,6.0],2,mut g) == 1
+    assert g[0] == 35.0 && g[1] == 44.0 && g[2] == 44.0 && g[3] == 56.0
+    assert solve_spd([4.0,2.0,2.0,5.0],[8.0,12.0],mut b) == 1
+    assert b[0] == 1.0 && b[1] == 2.0
+    assert solve_spd([1.0,2.0,2.0,1.0],[1.0,2.0],mut b) == -3
+}
+
+priv fn symmetric(a: [f64], p: u64) -> bool {
+    for i in 0..p {
+        for j in 0..i { if a[i*p+j] != a[j*p+i] { return false } }
+    }
+    true
+}
+
+pub fn cholesky(a: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let n = cols.to_u64()
+    if n == 0 || n > 1024 || a.len() != n*n || out.len() != n*n { return -1 }
+    if !finite(a) { return -2 }
+    if !symmetric(a,n) { return -3 }
+    for i in 0..n {
+        for j in 0..n { out[i*n+j] = if j <= i { a[i*n+j] } else { 0.0 } }
+    }
+    factor_lower(mut out,n)
+}
+
+/// Gaussian elimination with partial pivoting. b contains one or more RHS
+/// columns in row-major order. A zero pivot is a domain error.
+pub fn solve(a: [f64], b: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let n = cols.to_u64()
+    if n == 0 || n > 1024 || a.len() != n*n || b.len() == 0 || b.len()%n != 0 || out.len() != b.len() { return -1 }
+    if !finite(a) || !finite(b) { return -2 }
+    let m = b.len()/n
+    let w: Vec<f64> = Vec.filled(n*n,0.0)
+    for i in 0..a.len() { w[i] = a[i] }
+    for i in 0..b.len() { out[i] = b[i] }
+    for k in 0..n {
+        let pivot = k
+        for i in (k+1)..n {
+            if std.f64.abs(w[i*n+k]) > std.f64.abs(w[pivot*n+k]) { pivot = i }
+        }
+        if w[pivot*n+k] == 0.0 { return -3 }
+        if pivot != k {
+            for j in k..n {
+                let tmp = w[pivot*n+j]
+                w[pivot*n+j] = w[k*n+j]
+                w[k*n+j] = tmp
+            }
+            for j in 0..m {
+                let tmp = out[pivot*m+j]
+                out[pivot*m+j] = out[k*m+j]
+                out[k*m+j] = tmp
+            }
+        }
+        for i in (k+1)..n {
+            let f = w[i*n+k]/w[k*n+k]
+            for j in (k+1)..n { w[i*n+j] -= f*w[k*n+j] }
+            for j in 0..m { out[i*m+j] -= f*out[k*m+j] }
+        }
+    }
+    let i = n
+    while i > 0 {
+        i -= 1
+        for j in 0..m {
+            for k in (i+1)..n { out[i*m+j] -= w[i*n+k]*out[k*m+j] }
+            out[i*m+j] /= w[i*n+i]
+        }
+    }
+    if finite(out) && finite(w.view_of()) { 1 } else { -2 }
+}
+
+test "pivoted solve and factor" {
+    let out: [f64;4] = [0.0;4]
+    assert solve([0.0,1.0,1.0,0.0],[1.0,2.0,3.0,4.0],2,mut out) == 1
+    assert out[0] == 3.0 && out[1] == 4.0 && out[2] == 1.0 && out[3] == 2.0
+    assert cholesky([4.0,2.0,2.0,5.0],2,mut out) == 1
+    assert out[0] == 2.0 && out[1] == 0.0 && out[2] == 1.0 && out[3] == 2.0
+}

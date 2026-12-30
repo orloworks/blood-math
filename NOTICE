@@ -1,0 +1,8 @@
+Blood Math uses the pure Blood BLAS reference provider from anomalyco/blood
+at 0b0b3c6fd5f7995765abc91cd1cda41ec6e802f9, pkg/blas (MIT, see blas/LICENSE).
+The compiled library and Wasm module contain code from this provider.
+
+The Python and JavaScript packages contain Orloworks Blood Bridge at
+f80f3f7dc7fe0a953e502faee6e9f314567ab8c9 (MIT, see _bridge/LICENSE).
+Compiler installation and wheel packaging scripts are adapted from Orloworks
+Blood Stats at 3b091b19d4699449e32d71496d6a61d2912d49dd under the MIT license.

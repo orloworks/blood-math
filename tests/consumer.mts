@@ -1,0 +1,40 @@
+import {
+  createMath,
+  createDense,
+  type BloodMath,
+  type RidgeModel,
+} from "@orloworks/blood-math";
+
+declare const module: WebAssembly.Module;
+const math: BloodMath = createMath(module);
+const a = new Float64Array([1, 2, 3, 4]);
+const b = [1, 2];
+const x = math.raw.prepare(a);
+const model: RidgeModel = math.fitRidge(x, b, 2);
+const arrays: Float64Array[] = [
+  math.unary("sigmoid", x),
+  math.binary("divide", x, b, 2),
+  math.clip(x, -1, 1),
+  math.reduce("std", x, 2, 1),
+  math.softmax(x, 2),
+  math.transpose(x, 2),
+  math.matmul(x, x, 2),
+  math.gram(x, 2),
+  math.covariance(x, 2),
+  math.distances(x, a, 2),
+  math.cholesky(a),
+  math.solve(x, b),
+  math.solveSpd(x, b),
+  math.qr(x, 2).r,
+  math.eigh(a).vectors,
+  math.svd(x, 2).s,
+  math.leastSquares(x, b, 2).solution,
+  math.fitScaler(x, 2).mean,
+  math.predict(x, model),
+  createDense(module).trainReference(a, b, 2, 1, { length: 7, capacity: 7 })
+    .values,
+];
+const value: number = math.dot(b, b);
+x.dispose();
+math.dispose();
+console.log(arrays, value);

@@ -1,0 +1,132 @@
+namespace bmath
+
+// Neumaier's variant of compensated summation handles large cancellation.
+@derive(Copy)
+priv struct Sum { high: f64 = 0.0, low: f64 = 0.0 }
+
+@inline
+priv fn accumulate(mut acc: Sum, x: f64) {
+    let t = acc.high+x
+    if std.f64.abs(acc.high) >= std.f64.abs(x) { acc.low += (acc.high-t)+x }
+    else { acc.low += (x-t)+acc.high }
+    acc.high = t
+}
+
+priv fn reduce_slice(x: [f64], base: u64, step: u64, n: u64, op: u32, ddof: u64) -> f64 {
+    if op == 8 {
+        let length = 0.0
+        for k in 0..n { length = std.f64.hypot(length,x[base+k*step]) }
+        return length
+    }
+    if op >= 4 {
+        let idx = 0u64
+        let value = x[base]
+        let lower = op == 4 || op == 6
+        for k in 1..n {
+            let v = x[base+k*step]
+            if (lower && v < value) || (!lower && v > value) {
+                idx = k
+                value = v
+            }
+        }
+        if op == 9 {
+            let total = Sum {}
+            for k in 0..n { accumulate(mut total,std.f64.exp(x[base+k*step]-value)) }
+            return value+std.f64.ln(total.high+total.low)
+        }
+        return if op >= 6 { idx.to_f64() } else { value }
+    }
+    let total = Sum {}
+    for k in 0..n { accumulate(mut total,x[base+k*step]) }
+    let s = total.high+total.low
+    if op == 0 { return s }
+    let center = s/n.to_f64()
+    if op == 1 { return center }
+    let error = Sum {}
+    let squares = Sum {}
+    for k in 0..n {
+        let v = x[base+k*step]-center
+        accumulate(mut error,v)
+        accumulate(mut squares,v*v)
+    }
+    let e = error.high+error.low
+    let ss = (squares.high+squares.low)-e/n.to_f64()*e
+    let variance = ss/(n-ddof).to_f64()
+    if op == 2 { variance } else { std.f64.sqrt(variance) }
+}
+
+/// axis 0 yields one value per column, 1 per row, 2 for the whole array.
+pub fn reduce_axis(x: [f64], cols: u32, axis: u32, op: u32, ddof: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 { return -1 }
+    if axis > 2 || op > 9 || (ddof != 0 && op != 2 && op != 3) { return -3 }
+    let n = if axis == 0 { x.len()/p } else if axis == 1 { p } else { x.len() }
+    if out.len() != x.len()/n { return -1 }
+    if ddof.to_u64() >= n { return -3 }
+    if !finite(x) { return -2 }
+    let step = if axis == 0 { p } else { 1u64 }
+    for i in 0..out.len() {
+        let start = if axis == 1 { i*p } else { i }
+        out[i] = reduce_slice(x,start,step,n,op,ddof.to_u64())
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+pub fn softmax(x: [f64], cols: u32, axis: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || out.len() != x.len() { return -1 }
+    if axis > 2 { return -3 }
+    if !finite(x) { return -2 }
+    let n = if axis == 0 { x.len()/p } else if axis == 1 { p } else { x.len() }
+    let step = if axis == 0 { p } else { 1u64 }
+    for i in 0..(x.len()/n) {
+        let start = if axis == 1 { i*p } else { i }
+        let peak = reduce_slice(x,start,step,n,5,0)
+        let total = Sum {}
+        for k in 0..n {
+            let index = start+k*step
+            out[index] = std.f64.exp(x[index]-peak)
+            accumulate(mut total,out[index])
+        }
+        let denom = total.high+total.low
+        for k in 0..n { out[start+k*step] /= denom }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+/// Rows are observations. Center before forming products, then correct for
+/// rounding of the mean. Mirror one triangle to preserve exact symmetry.
+pub fn covariance(x: [f64], cols: u32, ddof: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || out.len() != p*p { return -1 }
+    let n = x.len()/p
+    if ddof.to_u64() >= n { return -3 }
+    if !finite(x) { return -2 }
+    let centers: Vec<f64> = Vec.filled(p,0.0)
+    let errors: Vec<f64> = Vec.filled(p,0.0)
+    for j in 0..p {
+        centers[j] = column_mean(x,p,j)
+        let diff = Sum {}
+        for i in 0..n { accumulate(mut diff,x[i*p+j]-centers[j]) }
+        errors[j] = diff.high+diff.low
+    }
+    for j in 0..p {
+        for k in 0..(j+1) {
+            let sum = Sum {}
+            for i in 0..n { accumulate(mut sum,(x[i*p+j]-centers[j])*(x[i*p+k]-centers[k])) }
+            let c = (sum.high+sum.low-errors[j]/n.to_f64()*errors[k])/(n-ddof.to_u64()).to_f64()
+            out[j*p+k] = c
+            out[k*p+j] = c
+        }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "compensation, ddof and softmax stability" {
+    let out: [f64;1] = [0.0]
+    assert reduce_axis([1e16,1.0,-1e16],3,2,0,0,mut out) == 1 && out[0] == 1.0
+    assert reduce_axis([1.0,3.0],2,2,2,1,mut out) == 1 && out[0] == 2.0
+    assert reduce_axis([1.0,3.0],2,2,2,2,mut out) == -3
+    let scores: [f64;2] = [0.0;2]
+    assert softmax([1000.0,1000.0],2,1,mut scores) == 1 && scores[0] == 0.5
+}

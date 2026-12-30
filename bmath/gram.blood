@@ -1,0 +1,56 @@
+namespace bmath
+
+// X^T X is symmetric. Form four-by-four blocks below the diagonal, then mirror
+// each block. Each input row contributes an outer product to the block.
+// Keep each accumulator in row order so this needs no horizontal reduction.
+pub fn gram(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    symmetric_gram(x,cols,mut out)
+}
+
+priv fn symmetric_gram(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p%4 != 0 { return reference_gram(x,cols,mut out) }
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || out.len() != p*p { return -1 }
+    if !finite(x) { return -2 }
+    let n = x.len()/p
+    for ii in 0..(p/4) {
+        let i = ii*4
+        for jj in 0..(ii+1) {
+            let j = jj*4
+            let s00 = 0.0; let s01 = 0.0; let s02 = 0.0; let s03 = 0.0
+            let s10 = 0.0; let s11 = 0.0; let s12 = 0.0; let s13 = 0.0
+            let s20 = 0.0; let s21 = 0.0; let s22 = 0.0; let s23 = 0.0
+            let s30 = 0.0; let s31 = 0.0; let s32 = 0.0; let s33 = 0.0
+            for k in 0..n {
+                let a = k*p+i
+                let b = k*p+j
+                let x0 = x[a]; let x1 = x[a+1]; let x2 = x[a+2]; let x3 = x[a+3]
+                let y0 = x[b]; let y1 = x[b+1]; let y2 = x[b+2]; let y3 = x[b+3]
+                s00 += x0*y0; s01 += x0*y1; s02 += x0*y2; s03 += x0*y3
+                s10 += x1*y0; s11 += x1*y1; s12 += x1*y2; s13 += x1*y3
+                s20 += x2*y0; s21 += x2*y1; s22 += x2*y2; s23 += x2*y3
+                s30 += x3*y0; s31 += x3*y1; s32 += x3*y2; s33 += x3*y3
+            }
+            let base = i*p+j
+            out[base] = s00; out[base+1] = s01; out[base+2] = s02; out[base+3] = s03
+            out[base+p] = s10; out[base+p+1] = s11; out[base+p+2] = s12; out[base+p+3] = s13
+            out[base+2*p] = s20; out[base+2*p+1] = s21; out[base+2*p+2] = s22; out[base+2*p+3] = s23
+            out[base+3*p] = s30; out[base+3*p+1] = s31; out[base+3*p+2] = s32; out[base+3*p+3] = s33
+            if ii != jj {
+                for r in 0..4 {
+                    for c in 0..4 { out[(j+c)*p+i+r] = out[base+r*p+c] }
+                }
+            }
+        }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "blocked product matches unblocked reference" {
+    let x: [f64;24] = [1.0,2.0,4.0,-2.0,3.0,1.0,-1.0,0.0, 2.0,0.0,3.0,1.0,2.0,4.0,5.0,1.0, -1.0,3.0,0.0,1.0,7.0,1.0,1.0,2.0]
+    let g: [f64;64] = [0.0;64]
+    let h: [f64;64] = [0.0;64]
+    assert gram(x,8,mut g) == 1
+    assert reference_gram(x,8,mut h) == 1
+    for i in 0..64 { assert g[i] == h[i] }
+}

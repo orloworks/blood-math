@@ -1,0 +1,6 @@
+Package {
+    name: "bridge"
+    caps: []
+    deps: [Dep { name: "bmath", caps: [] }]
+    ffi: Ffi { symbols: ["bm_*"] }
+}

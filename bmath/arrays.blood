@@ -1,0 +1,126 @@
+namespace bmath
+
+// Scalar, row, column and rectangular broadcasting. The caller supplies
+// column counts even for a scalar (one column and one element).
+pub fn binary(a: [f64], b: [f64], acols: u32, bcols: u32, op: u32, mut out: [f64]) -> i32 {
+    let p = acols.to_u64()
+    let q = bcols.to_u64()
+    if p == 0 || q == 0 || a.len() == 0 || b.len() == 0 || a.len()%p != 0 || b.len()%q != 0 { return -1 }
+    let m = a.len()/p
+    let n = b.len()/q
+    if (m != n && m != 1 && n != 1) || (p != q && p != 1 && q != 1) { return -1 }
+    let rows = if m > n { m } else { n }
+    let cols = if p > q { p } else { q }
+    if out.len()/cols != rows || out.len()%cols != 0 { return -1 }
+    if op > 6 { return -3 }
+    if !finite(a) || !finite(b) { return -2 }
+    for i in 0..rows {
+        let ar = if m == 1 { 0u64 } else { i*p }
+        let br = if n == 1 { 0u64 } else { i*q }
+        for j in 0..cols {
+            let x = a[if p == 1 { ar } else { ar+j }]
+            let y = b[if q == 1 { br } else { br+j }]
+            if op == 3 && y == 0.0 { return -3 }
+            let z = if op == 0 { x+y }
+                    else if op == 1 { x-y }
+                    else if op == 2 { x*y }
+                    else if op == 3 { x/y }
+                    else if op == 4 { std.f64.min(x,y) }
+                    else if op == 5 { std.f64.max(x,y) }
+                    else { std.f64.pow(x,y) }
+            if !std.f64.is_finite(z) { return -2 }
+            out[i*cols+j] = z
+        }
+    }
+    1
+}
+
+pub fn unary(x: [f64], op: u32, mut out: [f64]) -> i32 {
+    if x.len() == 0 || x.len() != out.len() { return -1 }
+    if op > 11 { return -3 }
+    for i in 0..x.len() {
+        let v = x[i]
+        if !std.f64.is_finite(v) { return -2 }
+        if (op == 1 && v < 0.0) || (op == 3 && v <= 0.0) || (op == 4 && v <= -1.0) { return -3 }
+        let z = if op == 0 { std.f64.abs(v) }
+                else if op == 1 { std.f64.sqrt(v) }
+                else if op == 2 { std.f64.exp(v) }
+                else if op == 3 { std.f64.ln(v) }
+                else if op == 4 { std.f64.log1p(v) }
+                else if op == 5 { std.f64.expm1(v) }
+                else if op == 6 { std.f64.sin(v) }
+                else if op == 7 { std.f64.cos(v) }
+                else if op == 8 { std.f64.tanh(v) }
+                else if op == 9 { v*v }
+                else if op == 10 { -v }
+                else if v >= 0.0 { 1.0/(1.0+std.f64.exp(-v)) }
+                else { let e = std.f64.exp(v); e/(1.0+e) }
+        if !std.f64.is_finite(z) { return -2 }
+        out[i] = z
+    }
+    1
+}
+
+pub fn clip(x: [f64], low: f64, high: f64, mut out: [f64]) -> i32 {
+    if x.len() == 0 || x.len() != out.len() { return -1 }
+    if !std.f64.is_finite(low) || !std.f64.is_finite(high) || !finite(x) { return -2 }
+    if low > high { return -3 }
+    for i in 0..x.len() { out[i] = std.f64.clamp(x[i],low,high) }
+    1
+}
+
+pub fn transpose(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || x.len() != out.len() { return -1 }
+    if !finite(x) { return -2 }
+    let n = x.len()/p
+    for i in 0..n {
+        for j in 0..p { out[j*n+i] = x[i*p+j] }
+    }
+    1
+}
+
+/// Both inputs are compact matrices. The inner dimension determines the shape.
+pub fn matmul(a: [f64], b: [f64], inner: u32, mut out: [f64]) -> i32 {
+    let k = inner.to_u64()
+    if k == 0 || a.len() == 0 || b.len() == 0 || a.len()%k != 0 || b.len()%k != 0 { return -1 }
+    let m = a.len()/k
+    let n = b.len()/k
+    if out.len()%n != 0 || out.len()/n != m { return -1 }
+    if !finite(a) || !finite(b) { return -2 }
+    provide { blas.Ref } {
+        match try blas.Blas.dgemm(.NoTrans,.NoTrans,m,n,k,1.0,a,k,b,n,0.0,mut out,n) {
+            .Ok(_) => if finite(out) { 1 } else { -2 },
+            .Err(_) => -1,
+        }
+    }
+}
+
+/// Pairwise squared Euclidean or Euclidean distances. Compute differences
+/// directly to preserve nearby points far from the origin.
+pub fn distances(a: [f64], b: [f64], cols: u32, squared: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    if p == 0 || a.len() == 0 || b.len() == 0 || a.len()%p != 0 || b.len()%p != 0 { return -1 }
+    let n = b.len()/p
+    if out.len()%n != 0 || out.len()/n != a.len()/p { return -1 }
+    if squared > 1 { return -3 }
+    if !finite(a) || !finite(b) { return -2 }
+    for i in 0..(a.len()/p) {
+        for j in 0..n {
+            let d = 0.0
+            for k in 0..p { d = std.f64.hypot(d,a[i*p+k]-b[j*p+k]) }
+            out[i*n+j] = if squared == 1 { d*d } else { d }
+        }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "row and column broadcasting, matrix multiply and transpose" {
+    let out: [f64;4] = [0.0;4]
+    assert binary([1.0,2.0],[3.0,4.0],1,2,0,mut out) == 1
+    assert out[0] == 4.0 && out[1] == 5.0 && out[2] == 5.0 && out[3] == 6.0
+    assert matmul([2.0,3.0],[4.0,5.0],1,mut out) == 1
+    assert out[2] == 12.0 && out[3] == 15.0
+    assert transpose([1.0,2.0,3.0,4.0],2,mut out) == 1 && out[2] == 2.0
+    assert unary([-1.0,0.0,1.0,2.0],1,mut out) == -3
+}

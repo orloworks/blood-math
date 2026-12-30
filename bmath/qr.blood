@@ -1,0 +1,58 @@
+namespace bmath
+
+/// Reduced Householder QR of an m by n matrix, k = min(m,n).
+/// Pack Q (m by k) then R (k by n). Reflectors are stored below the
+/// diagonal in scratch. The reverse pass never constructs a full m by m Q.
+pub fn qr(x: [f64], cols: u32, mut out: [f64]) -> i32 {
+    let n = cols.to_u64()
+    if n == 0 || x.len() == 0 || x.len() > 8388608 || x.len()%n != 0 { return -1 }
+    let m = x.len()/n
+    let k = if m < n { m } else { n }
+    if k > 1024 || out.len() != (m+n)*k { return -1 }
+    if !finite(x) { return -2 }
+    let w: Vec<f64> = Vec.filled(x.len(),0.0)
+    let tau: Vec<f64> = Vec.filled(k,0.0)
+    for i in 0..x.len() { w[i] = x[i] }
+    for j in 0..k {
+        let length = 0.0
+        for i in j..m { length = std.f64.hypot(length,w[i*n+j]) }
+        if !std.f64.is_finite(length) { return -2 }
+        if length != 0.0 {
+            let beta = if w[j*n+j] < 0.0 { length } else { -length }
+            tau[j] = 1.0-w[j*n+j]/beta
+            for i in (j+1)..m { w[i*n+j] = -(w[i*n+j]/beta)/tau[j] }
+            w[j*n+j] = beta
+            for c in (j+1)..n {
+                let dot = w[j*n+c]
+                for i in (j+1)..m { dot += w[i*n+j]*w[i*n+c] }
+                dot *= tau[j]
+                w[j*n+c] -= dot
+                for i in (j+1)..m { w[i*n+c] -= dot*w[i*n+j] }
+            }
+        }
+    }
+    for i in 0..out.len() { out[i] = 0.0 }
+    for i in 0..k {
+        out[i*k+i] = 1.0
+        for c in i..n { out[m*k+i*n+c] = w[i*n+c] }
+    }
+    let j = k
+    while j > 0 {
+        j -= 1
+        for c in j..k {
+            let dot = out[j*k+c]
+            for i in (j+1)..m { dot += w[i*n+j]*out[i*k+c] }
+            dot *= tau[j]
+            out[j*k+c] -= dot
+            for i in (j+1)..m { out[i*k+c] -= dot*w[i*n+j] }
+        }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "reduced QR first column" {
+    let out: [f64;3] = [0.0;3]
+    assert qr([3.0,4.0],1,mut out) == 1
+    assert std.f64.abs(out[0]*out[2]-3.0) < 1e-14
+    assert std.f64.abs(out[1]*out[2]-4.0) < 1e-14
+}

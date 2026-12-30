@@ -1,0 +1,12 @@
+{
+  "name": "@orloworks/blood-math",
+  "version": "0.1.0-alpha.1",
+  "type": "module",
+  "description": "Dense float64 numerical computing and linear algebra in portable Wasm",
+  "license": "MIT",
+  "repository": "github:orloworks/blood-math",
+  "exports": {
+    ".": { "types": "./index.d.mts", "import": "./index.mjs" },
+    "./wasm": "./bmath.wasm"
+  }
+}

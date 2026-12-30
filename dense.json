@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "name": "Dense",
+  "abi": [
+    "bm_abi",
+    1
+  ],
+  "methods": {
+    "binary": {
+      "symbol": "bm_binary",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "b",
+          "vector"
+        ],
+        [
+          "acols",
+          "u32"
+        ],
+        [
+          "bcols",
+          "u32"
+        ],
+        [
+          "op",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "unary": {
+      "symbol": "bm_unary",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "op",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "clip": {
+      "symbol": "bm_clip",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "low",
+          "f64"
+        ],
+        [
+          "high",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "transpose": {
+      "symbol": "bm_transpose",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "matmul": {
+      "symbol": "bm_matmul",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "b",
+          "vector"
+        ],
+        [
+          "inner",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "distances": {
+      "symbol": "bm_distances",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "b",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "squared",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "gram": {
+      "symbol": "bm_gram",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "solve_spd": {
+      "symbol": "bm_solve_spd",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "b",
+          "vector"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "cholesky": {
+      "symbol": "bm_cholesky",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "solve": {
+      "symbol": "bm_solve",
+      "args": [
+        [
+          "a",
+          "vector"
+        ],
+        [
+          "b",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "qr": {
+      "symbol": "bm_qr",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "reduce_axis": {
+      "symbol": "bm_reduce_axis",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ],
+        [
+          "op",
+          "u32"
+        ],
+        [
+          "ddof",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "softmax": {
+      "symbol": "bm_softmax",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "axis",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "covariance": {
+      "symbol": "bm_covariance",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "ddof",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "scale_fit": {
+      "symbol": "bm_scale_fit",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "train": {
+      "symbol": "bm_train",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "y",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "alpha",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "train_reference": {
+      "symbol": "bm_train_reference",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "y",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "alpha",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "predict": {
+      "symbol": "bm_predict",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "model",
+          "vector"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "eigh": {
+      "symbol": "bm_eigh",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "svd": {
+      "symbol": "bm_svd",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "least_squares": {
+      "symbol": "bm_least_squares",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "y",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "rcond",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    }
+  }
+}

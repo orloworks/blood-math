@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blood-math"
+version = "0.1.0a1"
+description = "Dense float64 numerical computing and linear algebra in Blood"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24.1"]
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "blas/LICENSE", "blood_math/_bridge/LICENSE"]
+
+[project.urls]
+Repository = "https://github.com/orloworks/blood-math"
+
+[tool.setuptools]
+packages = ["blood_math", "blood_math._bridge"]
+
+[tool.setuptools.package-data]
+blood_math = ["bmath.h", "bmath.so", "bmath.dylib", "version.txt"]
