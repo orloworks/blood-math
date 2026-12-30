@@ -28,6 +28,38 @@ the [portable BLAS provider](blas) from upstream Blood. A separate [bridge](brid
 exports 21 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
 generates checked adapters from [one contract](dense.json).
 
+## Use from Blood
+
+Run this in the consuming package to install the tested revision.
+Blood resolves the BLAS dependency from the same commit.
+
+```sh
+blood pkg add github:orloworks/blood-math@57f5f746126f94b477f5ca0ef1753a1945c70364 --path=bmath --name=bmath
+```
+
+After switching between compiler versions, run `blood pkg fetch` if the
+compiler reports a missing provenance receipt for a locked dependency.
+
+For example, solve a rank-deficient system with two identical columns.
+Use your package's namespace in place of `demo`.
+
+```blood
+namespace demo
+
+test "minimum norm coefficients from a rank deficient design" {
+    let design: [f64;4] = [1.0,1.0,2.0,2.0]
+    let y: [f64;2] = [2.0,4.0]
+    let result: [f64;3] = [0.0;3]
+    assert bmath.least_squares(design,y,2,1e-12,mut result) == 1
+    assert result[2] == 1.0
+    assert std.f64.abs(result[0]-1.0) < 1e-12
+    assert std.f64.abs(result[1]-1.0) < 1e-12
+}
+```
+
+For local development, the [consumer script](scripts/consumer.sh) shows
+how to use the pure Blood packages in a workspace without the C bridge.
+
 ## Install from a build
 
 Download a matching artifact from [Check](https://github.com/orloworks/blood-math/actions/workflows/check.yml)
@@ -85,12 +117,7 @@ To reuse the Python fit, replace the call to `fitRidge` with
 `JSON.parse(readFileSync("model.json", "utf8"))`. In the other direction,
 load the parsed JSON with `bm.RidgeModel.from_dict(state)`.
 
-### Blood and C
-
-For a pure Blood consumer, add the `bmath` and `blas` directories to your
-workspace and declare a dependency on `bmath` with `caps: []`. The
-[consumer test](scripts/consumer.sh) assembles and tests a minimal example
-without the bridge package. See [consumer.blood](examples/consumer.blood).
+### C
 
 The [standalone C example](examples/example.c) links directly to the native
 library. Keep the matching header, check `bm_abi() == 1`, supply separate
