@@ -1,0 +1,119 @@
+namespace bmath
+
+// Shift before squaring so a large common offset does not swamp the variance.
+// The median of three sampled values avoids choosing a lone extreme as origin.
+// Limit each lane to eight additions, then compensate across blocks. If the
+// correction removes over 15/16 of the squared total, use two passes instead.
+priv fn shifted_variance(x: [f64], op: u32, ddof: u64) -> f64 {
+    let first = x[0]
+    let last = x[x.len()-1]
+    if !std.f64.is_finite(first) || !std.f64.is_finite(last) { return std.f64.NAN }
+    let origin = std.f64.clamp(x[x.len()/2],std.f64.min(first,last),std.f64.max(first,last))
+    let anchor = std.simd.f64x4.splat(origin)
+    let sum = Sum {}
+    let squares = Sum {}
+    for group in 0..(x.len()/128) {
+        let a = std.simd.f64x4.splat(0.0)
+        let b = a; let c = a; let d = a
+        let aa = a; let bb = a; let cc = a; let dd = a
+        for k in 0..8 {
+            let i = group*128 + k*16
+            let u = std.simd.f64x4.load_slice(x,i)-anchor
+            let v = std.simd.f64x4.load_slice(x,i+4)-anchor
+            let w = std.simd.f64x4.load_slice(x,i+8)-anchor
+            let z = std.simd.f64x4.load_slice(x,i+12)-anchor
+            a += u; b += v; c += w; d += z
+            aa += u*u; bb += v*v; cc += w*w; dd += z*z
+        }
+        accumulate(mut sum,std.simd.f64x4.reduce_add((a+b)+(c+d)))
+        accumulate(mut squares,std.simd.f64x4.reduce_add((aa+bb)+(cc+dd)))
+    }
+    for i in (x.len()/128*128)..x.len() {
+        let v = x[i]-origin
+        accumulate(mut sum,v)
+        accumulate(mut squares,v*v)
+    }
+    let s = sum.high+sum.low
+    let q = squares.high+squares.low
+    let ss = q-s/x.len().to_f64()*s
+    if !std.f64.is_finite(ss) || ss < q*0.0625 {
+        return moments(x,op,ddof)
+    }
+    let variance = ss/(x.len()-ddof).to_f64()
+    if op == 2 { variance } else { std.f64.sqrt(variance) }
+}
+
+// The output is a scalar, so validate lanes as they are read. Min/max and
+// comparisons can otherwise hide a NaN.
+priv fn peak_to_peak(x: [f64]) -> f64 {
+    let inf = std.simd.f64x4.splat(std.f64.INFINITY)
+    let low = std.simd.f64x4.splat(x[0])
+    let high = low
+    let low2 = low; let high2 = high
+    let valid = std.simd.boolx4.splat(true)
+    for i in 0..(x.len()/8) {
+        let u = std.simd.f64x4.load_slice(x,i*8)
+        let v = std.simd.f64x4.load_slice(x,i*8+4)
+        valid = valid & (std.simd.f64x4.abs(u) < inf) & (std.simd.f64x4.abs(v) < inf)
+        low = std.simd.f64x4.min(low,u)
+        high = std.simd.f64x4.max(high,u)
+        low2 = std.simd.f64x4.min(low2,v)
+        high2 = std.simd.f64x4.max(high2,v)
+    }
+    if !std.simd.boolx4.all(valid) { return std.f64.NAN }
+    let lo = std.simd.f64x4.reduce_min(std.simd.f64x4.min(low,low2))
+    let hi = std.simd.f64x4.reduce_max(std.simd.f64x4.max(high,high2))
+    for i in (x.len()/8*8)..x.len() {
+        if !std.f64.is_finite(x[i]) { return std.f64.NAN }
+        lo = std.f64.min(lo,x[i])
+        hi = std.f64.max(hi,x[i])
+    }
+    hi-lo
+}
+
+priv fn count_nonzero(x: [f64]) -> f64 {
+    let inf = std.simd.f64x4.splat(std.f64.INFINITY)
+    let one = std.simd.f64x4.splat(1.0)
+    let zero = std.simd.f64x4.splat(0.0)
+    let a = zero; let b = zero
+    let valid = std.simd.boolx4.splat(true)
+    for i in 0..(x.len()/8) {
+        let u = std.simd.f64x4.load_slice(x,i*8)
+        let v = std.simd.f64x4.load_slice(x,i*8+4)
+        valid = valid & (std.simd.f64x4.abs(u) < inf) & (std.simd.f64x4.abs(v) < inf)
+        a += std.simd.f64x4.select(u != zero,one,zero)
+        b += std.simd.f64x4.select(v != zero,one,zero)
+    }
+    if !std.simd.boolx4.all(valid) { return std.f64.NAN }
+    let total = std.simd.f64x4.reduce_add(a+b)
+    for i in (x.len()/8*8)..x.len() {
+        if !std.f64.is_finite(x[i]) { return std.f64.NAN }
+        if x[i] != 0.0 { total += 1.0 }
+    }
+    total
+}
+
+test "shifted variance and reductions validate every lane" {
+    let x: [f64;257] = [1e15;257]
+    let y: [f64;1] = [0.0]
+    x[0] += 257.0
+    assert reduce_axis(x,257,2,2,0,mut y) == 1 && y[0] == 256.0
+    assert reduce_axis(x,257,2,13,0,mut y) == 1 && y[0] == 257.0
+    assert reduce_axis(x,257,2,14,0,mut y) == 1 && y[0] == 257.0
+    // Two extreme samples defeat the median and exercise the fallback.
+    x[256] = x[0]
+    assert reduce_axis(x,257,2,2,0,mut y) == 1 && y[0] == 510.0
+    x[3] = std.f64.NAN
+    assert reduce_axis(x,257,2,13,0,mut y) == -2
+    assert reduce_axis(x,257,2,14,0,mut y) == -2
+    assert reduce_axis(x,257,2,2,0,mut y) == -2
+    x[0] = std.f64.NAN
+    x[256] = std.f64.NAN
+    assert reduce_axis(x,257,2,3,0,mut y) == -2
+}
+
+test "nonzero counts start from zero down each column" {
+    let out: [f64;2] = [0.0;2]
+    assert reduce_axis([0.0,0.0,1.0,-0.0,3.0,0.0],2,0,14,0,mut out) == 1
+    assert out[0] == 2.0 && out[1] == 0.0
+}

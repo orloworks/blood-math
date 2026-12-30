@@ -14,7 +14,30 @@ export type Unary =
   | "tanh"
   | "square"
   | "negative"
-  | "sigmoid";
+  | "sigmoid"
+  | "tan"
+  | "arcsin"
+  | "arccos"
+  | "arctan"
+  | "sinh"
+  | "cosh"
+  | "exp2"
+  | "log2"
+  | "log10"
+  | "cbrt"
+  | "floor"
+  | "ceil"
+  | "trunc"
+  | "rint"
+  | "reciprocal"
+  | "sign"
+  | "positive"
+  | "degrees"
+  | "radians"
+  | "logical_not"
+  | "arcsinh"
+  | "arccosh"
+  | "arctanh";
 export type Binary =
   | "add"
   | "subtract"
@@ -22,7 +45,21 @@ export type Binary =
   | "divide"
   | "minimum"
   | "maximum"
-  | "power";
+  | "power"
+  | "hypot"
+  | "arctan2"
+  | "copysign"
+  | "logaddexp"
+  | "logaddexp2"
+  | "equal"
+  | "not_equal"
+  | "less"
+  | "less_equal"
+  | "greater"
+  | "greater_equal"
+  | "logical_and"
+  | "logical_or"
+  | "logical_xor";
 export type Reduction =
   | "sum"
   | "mean"
@@ -33,7 +70,12 @@ export type Reduction =
   | "argmin"
   | "argmax"
   | "norm"
-  | "logsumexp";
+  | "logsumexp"
+  | "prod"
+  | "any"
+  | "all"
+  | "ptp"
+  | "count_nonzero";
 export interface RidgeModel {
   format: "blood-math/ridge/1";
   columns: number;
@@ -42,6 +84,47 @@ export interface RidgeModel {
 export interface BloodMath {
   readonly raw: Dense;
   dispose(): void;
+  gather(
+    x: Vector,
+    shape: number[],
+    strides: number[],
+    offset?: number,
+    dtype?: 0 | 1 | 2 | 3,
+  ): Float64Array;
+  scan(x: Vector, width?: number, op?: 0 | 1 | 2 | 3): Float64Array;
+  sortRows(x: Vector, width?: number): Float64Array;
+  sample(
+    seed: number,
+    dist: "uniform" | "normal" | "exponential" | "randint",
+    size: number,
+    first?: number,
+    second?: number,
+  ): Float64Array;
+  csrMatvec(
+    data: Vector,
+    indices: Vector,
+    indptr: Vector,
+    x: Vector,
+  ): Float64Array;
+  csrCg(
+    data: Vector,
+    indices: Vector,
+    indptr: Vector,
+    rhs: Vector,
+    tol?: number,
+    limit?: number,
+  ): Float64Array;
+  linearFit(
+    x: Vector,
+    y: Vector,
+    cols: number,
+    alpha?: number,
+    ratio?: number,
+    intercept?: boolean,
+    tol?: number,
+    limit?: number,
+  ): Float64Array;
+  linearPredict(x: Vector, model: Vector): Float64Array;
   unary(op: Unary, x: Vector): Float64Array;
   binary(
     op: Binary,
@@ -50,6 +133,7 @@ export interface BloodMath {
     acols?: number,
     bcols?: number,
   ): Float64Array;
+  polyval(coeffs: Vector, x: Vector): Float64Array;
   clip(x: Vector, low: number, high: number): Float64Array;
   reduce(
     op: Reduction,
@@ -57,6 +141,7 @@ export interface BloodMath {
     cols?: number,
     axis?: 0 | 1 | 2,
     ddof?: number,
+    method?: "numpy" | "stable",
   ): Float64Array;
   softmax(x: Vector, cols?: number, axis?: 0 | 1 | 2): Float64Array;
   transpose(x: Vector, cols: number): Float64Array;
@@ -92,6 +177,8 @@ export interface BloodMath {
   fitRidge(x: Vector, y: Vector, columns: number, alpha?: number): RidgeModel;
   predict(x: Vector, model: RidgeModel): Float64Array;
 }
+export type ExpProfile = "auto" | "apple-arm64" | "glibc-x86_64" | "portable";
 export function createMath(
   module: WebAssembly.Module | WebAssembly.Instance,
+  options?: { expProfile?: ExpProfile },
 ): BloodMath;

@@ -28,7 +28,10 @@ def library_path():
 
 @lru_cache(maxsize=2)
 def _bridge(path):
-    return Dense(path)
+    return Dense(
+        path,
+        accelerated=False if os.environ.get("BLOOD_MATH_DISABLE_FAST") == "1" else None,
+    )
 
 
 def array(x):
@@ -47,15 +50,7 @@ def matrix(x, *, square=False):
     return a
 
 
-def apply(name, shape, *args):
-    n = math.prod(shape)
-    if not 0 < n < 2**28:
-        raise ValueError("Result size outside Blood Bridge limits")
-    values = (v.ravel() if isinstance(v, np.ndarray) else v for v in args)
-    result = getattr(_bridge(library_path()), name)(
-        *values, {"length": n, "capacity": n}
-    )
-    status = result["status"]
+def check_status(name, status):
     if status == -4:
         raise np.linalg.LinAlgError(f"{name} failed to converge")
     if status == -3 and name in ("cholesky", "solve", "solve_spd", "eigh"):
@@ -67,5 +62,30 @@ def apply(name, shape, *args):
             -3: "domain",
         }.get(status, "unexpected status")
         raise ValueError(f"{name}: {detail} ({status})")
+
+
+def apply(name, shape, *args):
+    n = math.prod(shape)
+    if not 0 < n < 2**28:
+        raise ValueError("Result size outside Blood Bridge limits")
+    values = (v.ravel() if isinstance(v, np.ndarray) else v for v in args)
+    result = getattr(_bridge(library_path()), name)(
+        *values, {"length": n, "capacity": n}
+    )
+    status = result["status"]
+    check_status(name, status)
     out = result["values"].reshape(shape)
     return out if shape else out[()]
+
+
+def _load_fast():
+    if os.environ.get("BLOOD_MATH_DISABLE_FAST") == "1":
+        return None
+    path = library_path()
+    override = os.environ.get("BLOOD_MATH_LIBRARY")
+    if (override and not Path(override).is_absolute()) or not path.is_file():
+        return None
+    return _bridge(path)._array_views(check_status, environment="BLOOD_MATH_LIBRARY")
+
+
+_fast = _load_fast()

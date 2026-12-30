@@ -1,5 +1,7 @@
 """Check high-level native and Wasm interfaces directly against NumPy and SciPy."""
 
+import base64
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -7,7 +9,8 @@ import subprocess
 import sys
 
 import numpy as np
-from scipy import special
+from scipy import special, sparse
+from sklearn.linear_model import Ridge, LinearRegression, ElasticNet, Lasso
 from scipy.spatial.distance import cdist
 import blood_math as bm
 
@@ -304,7 +307,11 @@ for op in ("sigmoid", "tanh"):
         getattr(bm, op)(x),
         special.expit(x) if op == "sigmoid" else np.tanh(x),
     )
-record("reduce", ["sum", [1e16, 1, -1e16]], bm.sum([1e16, 1, -1e16]), 1.0)
+cancel = np.array([1e16, 1.0, -1e16])
+record("reduce", ["sum", cancel], bm.sum(cancel), np.sum(cancel))
+record(
+    "reduce", ["sum", cancel, 3, 2, 0, "stable"], bm.sum(cancel, method="stable"), 1.0
+)
 record("reduce", ["norm", [3e200, 4e200]], bm.linalg.norm([3e200, 4e200]), 5e200)
 record(
     "softmax",
@@ -312,7 +319,236 @@ record(
     bm.softmax([1000.0, 1001.0]),
     special.softmax([1000.0, 1001.0]),
 )
+# Check SIMD tails, small rows, ddof, strided inputs and finite validation.
+for width in (1, 7, 8, 15, 16, 17, 127, 128, 129, 255, 256, 257, 1025):
+    points = np.linspace(-1.0, 1.0, width * 2).reshape(2, width)[:, ::-1]
+    for coeffs in ([2.5], [0.5, -3.0, 2.0], [1.0, 2.0, 0.0, -1.0, 0.0, 4.0]):
+        record(
+            "polyval",
+            [coeffs, points],
+            bm.polyval(coeffs, points),
+            np.polyval(coeffs, points),
+        )
+    for op in ("var", "std"):
+        for axis in (None, 1):
+            correction = int(width > 1)
+            record(
+                "reduce",
+                [op, points, width, 2 if axis is None else axis, correction],
+                getattr(bm, op)(points, axis=axis, ddof=correction),
+                getattr(np, op)(points, axis=axis, ddof=correction),
+            )
+    mask = np.where(points > 0, points, -0.0)
+    close(
+        bm.count_nonzero(mask, axis=-1, keepdims=True),
+        np.count_nonzero(mask, axis=-1, keepdims=True),
+    )
+    assert bm.count_nonzero(mask, axis=1, keepdims=True).shape == (2, 1)
+    record(
+        "reduce",
+        ["count_nonzero", mask],
+        bm.count_nonzero(mask),
+        np.count_nonzero(mask),
+    )
+
+# Center the reference first so a large common shift cannot round away the mean.
+for offsets in (np.arange(259) % 7, np.zeros(259), np.r_[259.0, np.zeros(258)]):
+    shifted = 1e15 + offsets
+    for ddof in (0, 1, 258):
+        record(
+            "reduce",
+            ["var", shifted, 259, 2, ddof, "stable"],
+            bm.var(shifted, ddof=ddof, method="stable"),
+            np.var(offsets, ddof=ddof),
+        )
+record("polyval", [[2, 1], [3]], bm.polyval([2, 1], 3), 7.0)
+for at in (0, 4, 128, 256):
+    invalid = np.ones(257)
+    invalid[at] = np.nan
+    for func in (bm.var, bm.ptp, bm.count_nonzero, bm.cumsum, bm.cumprod):
+        with np.testing.assert_raises(ValueError):
+            func(invalid)
+
+# Exercise every extended opcode and ABI method through both public clients.
+for width in (1, 3, 4, 7, 8, 17, 129):
+    a = rng.uniform(-0.95, 0.95, size=(5, width))
+    a[0, 0] = 0.0
+    b = rng.uniform(0.25, 1.1, size=(5, width))
+    for op in (
+        "tan",
+        "arcsin",
+        "arccos",
+        "arctan",
+        "sinh",
+        "cosh",
+        "exp2",
+        "log2",
+        "log10",
+        "cbrt",
+        "floor",
+        "ceil",
+        "trunc",
+        "rint",
+        "reciprocal",
+        "sign",
+        "positive",
+        "degrees",
+        "radians",
+        "logical_not",
+        "arcsinh",
+        "arccosh",
+        "arctanh",
+    ):
+        v = 1.0 + abs(a) if op in ("log2", "log10", "reciprocal", "arccosh") else a
+        z = getattr(bm, op)(v)
+        e = getattr(np, op)(v)
+        assert z.dtype == e.dtype
+        record("unary", [op, v], z, e)
+    for op in (
+        "add",
+        "subtract",
+        "multiply",
+        "hypot",
+        "arctan2",
+        "copysign",
+        "logaddexp",
+        "logaddexp2",
+        "equal",
+        "not_equal",
+        "less",
+        "less_equal",
+        "greater",
+        "greater_equal",
+        "logical_and",
+        "logical_or",
+        "logical_xor",
+    ):
+        for v in (b, b[:1, :]):
+            z = getattr(bm, op)(a, v)
+            e = getattr(np, op)(a, v)
+            assert z.dtype == e.dtype
+            record("binary", [op, a, v, width, width], z, e)
+    for axis in (0, 1, None):
+        for op in ("all", "any", "prod", "ptp", "count_nonzero"):
+            z = getattr(bm, op)(a, axis=axis)
+            e = getattr(np, op)(a, axis=axis)
+            assert z.dtype == np.asarray(e).dtype
+            record("reduce", [op, a, width, 2 if axis is None else axis], z, e)
+    record("scan", [a, width, 0], bm.cumsum(a, axis=1), a.cumsum(axis=1))
+    record("scan", [a, width, 1], bm.cumprod(a, axis=1), a.cumprod(axis=1))
+    for code, func in ((2, np.minimum), (3, np.maximum)):
+        result = raw.scan(a.ravel(), width, code, dict(length=a.size, capacity=a.size))
+        assert result["status"] == 1
+        record(
+            "scan",
+            [a, width, code],
+            result["values"].reshape(a.shape),
+            func.accumulate(a, axis=1),
+        )
+    record("sortRows", [a, width], bm.sort(a), np.sort(a))
+    close(bm.cumsum(a, axis=0), a.cumsum(axis=0))
+    close(bm.sort(a, axis=0), np.sort(a, axis=0))
+    record("matmul", [a, b.T, width], bm.matmul(a, b.T), a @ b.T)
+
+for seed in (0, 1, 17, 2**32 - 1):
+    for size in (1, 2, 31, 312, 313, 4097):
+        for dist, lo, hi in [
+            ("uniform", -3.0, 7.0),
+            ("normal", -0.2, 2.0),
+            ("exponential", 0.6, 1.0),
+            ("randint", -50, 73),
+        ]:
+            gen = np.random.RandomState(seed)
+            e = (
+                gen.exponential(lo, size)
+                if dist == "exponential"
+                else getattr(gen, dist)(lo, hi, size)
+            )
+            z = bm.sample(seed, dist, size, lo, hi)
+            assert z.dtype == e.dtype
+            record("sample", [seed, dist, size, lo, hi], z, e)
+
+a = np.arange(24.0) / 3 - 4
+for v in (
+    a[::-1],
+    a[2::3],
+    a.reshape(2, 3, 4).transpose(2, 0, 1)[:, ::-1],
+    np.broadcast_to(a[:4], (4, 3, 2, 4)),
+):
+    shape = list(v.shape)
+    strides = [k // 8 for k in v.strides]
+    offset = (v.ctypes.data - a.ctypes.data) // 8
+    for code, dt in enumerate([np.float64, np.float32, np.int32, np.bool_]):
+        z = bm.gather(a, shape, strides, offset, dtype=dt)
+        assert z.dtype == np.dtype(dt)
+        record("gather", [a, shape, strides, offset, code], z, v.astype(dt))
+
+for n in (1, 2, 3, 8, 19, 129):
+    x = rng.normal(size=(n, n))
+    x[abs(x) < 1.3] = 0.0
+    mat = sparse.csr_matrix(x.T @ x + 5 * np.eye(n))
+    rhs = rng.normal(size=n)
+    args = [mat.data, mat.indices, mat.indptr, rhs]
+    record("csrMatvec", args, bm.csr_matvec(*args), mat @ rhs)
+    e, status = sparse.linalg.cg(mat, rhs, rtol=1e-13, maxiter=500)
+    assert status == 0
+    record("csrCg", args + [1e-13], bm.csr_cg(*args, rtol=1e-13), e)
+for args in (
+    ([1.0, -1.0, 3.0], [0, 0, 1], [0, 2, 2, 3], [4.0, 5.0]),
+    ([], [], [0, 0, 0], [2.0]),
+):
+    mat = sparse.csr_matrix(args[:3], shape=(len(args[2]) - 1, len(args[3])))
+    record("csrMatvec", list(args), bm.csr_matvec(*args), mat @ args[3])
+
+for rows, p in [(6, 2), (12, 7), (51, 4), (252, 8), (1024, 12)]:
+    x = rng.normal(size=(rows, p))
+    y = rng.normal(size=rows)
+    linear_test = rng.normal(size=(17, p))
+    for intercept in (False, True):
+        for alpha, ratio, model_ref in [
+            (0.0, 0.0, LinearRegression()),
+            (0.2, 0.0, Ridge(alpha=0.2, solver="cholesky")),
+            (0.05, 1.0, Lasso(alpha=0.05, tol=1e-13, max_iter=10000)),
+            (
+                0.05,
+                0.4,
+                ElasticNet(alpha=0.05, l1_ratio=0.4, tol=1e-13, max_iter=10000),
+            ),
+        ]:
+            model_ref.set_params(fit_intercept=intercept).fit(x, y)
+            z = bm.linear_fit(
+                x, y, alpha=alpha, l1_ratio=ratio, fit_intercept=intercept, tol=1e-13
+            )
+            record(
+                "linearFit",
+                [x, y, p, alpha, ratio, intercept, 1e-13],
+                z,
+                np.append(model_ref.coef_, model_ref.intercept_),
+            )
+            record(
+                "linearPredict",
+                [linear_test, z],
+                bm.linear_predict(linear_test, z),
+                model_ref.predict(linear_test),
+            )
+
 for bad in [
+    lambda: bm.gather([1, 2], (3,), (-1,), 1),
+    lambda: bm.sample(12, "normal", 3, 0, -1),
+    lambda: bm.csr_matvec([1], [0.5], [0, 1], [1]),
+    lambda: bm.csr_cg([1.0, 3.0], [0, 1], [0, 1, 2], [1.0, 1.0], max_iter=1),
+    lambda: bm.linear_fit([[1.0, 2.0]], [1.0], l1_ratio=-1),
+    lambda: bm.add([1, np.inf], [2, 3]),
+    lambda: bm.multiply([1, 2, 3], [1, 2, np.nan]),
+    lambda: bm.exp([-np.inf]),
+    lambda: bm.var([1, np.inf]),
+    lambda: bm.mean([1], method="unknown"),
+    lambda: bm.polyval([], [1]),
+    lambda: bm.polyval([[1, 2]], [1]),
+    lambda: bm.polyval([1], [np.nan]),
+    lambda: bm.polyval([1e308, 0], np.full(16, 2.0)),
+    lambda: bm.cumsum([[1e308, 1e308], [1, 2]], axis=1),
+    lambda: bm.cumprod([1e308, 2.0, 0.0]),
     lambda: bm.log(-1),
     lambda: bm.sqrt(-1),
     lambda: bm.divide(3, 0),
@@ -335,11 +571,116 @@ for bad in [
     with np.testing.assert_raises((ValueError, np.linalg.LinAlgError)):
         bad()
 
+
+# The usual tolerance checks cannot catch a change in reduction order.
+# Send each array once and compare the raw little-endian doubles in Node too.
+def packed(values):
+    return base64.b64encode(np.asarray(values, dtype="<f8").tobytes()).decode()
+
+
+def reduction_inputs():
+    gen = np.random.default_rng(750)
+    yield np.array([1e16, 1.0, -1e16])
+    yield np.full(9, -0.0)
+    yield 1e15 + np.arange(259) % 7
+    for n in (
+        1,
+        2,
+        7,
+        8,
+        9,
+        15,
+        16,
+        17,
+        120,
+        127,
+        128,
+        129,
+        135,
+        136,
+        137,
+        255,
+        256,
+        257,
+        4097,
+        8192,
+        8193,
+        16387,
+        1048579,
+    ):
+        yield gen.normal(size=n)
+    for shape in ((129, 1), (1, 129), (7, 129), (257, 3), (8, 16)):
+        yield gen.normal(size=shape)
+
+
+reductions = []
+exact_count = 0
+for x in reduction_inputs():
+    requests = []
+    for axis in (None, 0, 1) if x.ndim == 2 else (None,):
+        length = x.size if axis is None else x.shape[axis]
+        for op in ("sum", "mean", "var", "std"):
+            spread = op in ("var", "std")
+            for ddof in sorted({0, 1, length - 1}) if spread and length > 1 else [0]:
+                kw = {"ddof": ddof} if spread else {}
+                expected = getattr(np, op)(x, axis=axis, **kw)
+                actual = getattr(bm, op)(x, axis=axis, **kw)
+                assert actual.shape == expected.shape and actual.dtype == expected.dtype
+                assert actual.tobytes() == expected.tobytes(), (x.shape, op, axis, ddof)
+                requests.append(
+                    [op, 2 if axis is None else axis, ddof, packed(expected)]
+                )
+                exact_count += 1
+    reductions.append([packed(x), x.shape[-1], requests])
+
+# Captured from separate NumPy 2.4.6 runs on Apple arm64 and glibc x86-64.
+# Hash the whole grid, not just those values where the two platforms differ.
+exp_grid = np.arange(-65536, 65537, dtype=np.float64) / 65536.0
+exp_hashes = {
+    "apple-arm64": "e67b341fe99123889dc20a593d0f164e2d226427352ecbab046109fda7f6f0c9",
+    "glibc-x86_64": "2774404e4a814462ce7f9022ec061c1d043fc23919cc744c7523e1f41fe0102f",
+}
+for profile, expected_hash in exp_hashes.items():
+    result = bm.exp(exp_grid, profile=profile)
+    assert hashlib.sha256(result).hexdigest() == expected_hash, profile
+    for invalid in (float("nan"), float("inf"), -float("inf"), 709.7827128933841):
+        with np.testing.assert_raises(ValueError):
+            bm.exp([invalid], profile=profile)
+with np.testing.assert_raises(ValueError):
+    bm.exp([1.0], profile="unknown")
+
+# Include a Linux half-step, the smallest output, and the last finite input.
+exp_edges = np.array(
+    [
+        -1e300,
+        -745.1332191019412,
+        -745.1332191019411,
+        -708.696962817585,
+        -512.0,
+        -0.9942169189453125,
+        -0.0,
+        0.0,
+        1e-300,
+        1.0,
+        709.782712893384,
+    ]
+)
+exp_checks = []
+for x in (exp_grid, exp_edges):
+    reference = np.exp(x)
+    actual = bm.exp(x)
+    assert actual.shape == x.shape and actual.dtype == x.dtype
+    assert actual.tobytes() == reference.tobytes()
+    exp_checks.append([packed(x), hashlib.sha256(reference).hexdigest()])
+
 if installed:
     script, target = "parity.mjs", "--installed"
 else:
     script, target = "tests/parity.mjs", str(path.with_suffix(".wasm"))
 query = dict(
+    expChecks=exp_checks,
+    expHashes=exp_hashes,
+    reductions=reductions,
     cases=cases,
     symbols=sorted(symbols),
     model=model.to_dict(),
@@ -355,6 +696,14 @@ for i, (verify, result) in enumerate(zip(checks, response["results"], strict=Tru
         verify(np.asarray(result))
     except AssertionError as exc:
         raise AssertionError(f"Wasm check {i}, operation {cases[i][0]}") from exc
+assert response["expCount"] == exp_grid.size + exp_edges.size
+print(
+    f"{response['expCount']} exp values matched NumPy on native and Wasm, both explicit profiles passed"
+)
+assert response["exactCount"] == exact_count
+print(
+    f"{exact_count} bitwise reduction checks passed on native and Wasm with NumPy {np.__version__}"
+)
 close(response["predictions"], [1.5, 10.5])
 close(bm.RidgeModel.from_dict(response["model"]).predict(unseen), [1.5, 10.5])
 assert names == set(contract["methods"]), names ^ set(contract["methods"])

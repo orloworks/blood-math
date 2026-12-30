@@ -1,0 +1,247 @@
+# Comparing Blood with reference libraries
+
+Run from the repository root after the regular release build. Use the same
+compiler for the baseline and candidate, and keep other CPU work low.
+
+```sh
+benchmarks/baseline.sh
+benchmarks/sweep.sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
+export MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1 POLARS_MAX_THREADS=1
+PYTHONPATH=. python3 benchmarks/public.py build/public226.json
+python3 -m pip install --target build/np246 numpy==2.4.6
+PYTHONPATH=.:build/np246 python3 benchmarks/public.py build/public246.json
+PYTHONPATH=.:build/np246 python3 benchmarks/public.py build/public246-repeat.json
+python3 benchmarks/compare.py build/public226.json build/public246.json build/public246-repeat.json --csv build/public.csv
+```
+
+- The baseline script builds commit 90b6dda from a clean Git archive. The
+  202-case sweep rotates the order of the previous and current strict
+  adapters, reference calls and controls. It measures each batch inside
+  its own runtime. It checks statuses, then verifies every element of
+  the last result of each batch against the reference outside the timer.
+  Python and Node have independent clocks. IPC, input generation,
+  instantiation and compilation are excluded. The primary measurements
+  include bridge input handling and output copies. The prepared Wasm
+  control keeps inputs resident. The C control reuses output and includes
+  ctypes and a trap check. Most kernels receive 11 measured batches
+  after calibration and two warm-up batches. Every kernel uses the same
+  number of measured batches unless the caller overrides it for a pilot.
+- The public sweep times the Python API on 94 distinct float64 inputs.
+  Each function runs in 15 interleaved batches after calibration and
+  three warm-ups. Where available it measures NumPy alternatives such as
+  reusable output, direct accumulation, ufunc reduction and stable sort.
+  The comparison uses the lowest median of the alternatives at each size.
+  Ratios above 1 favor Blood. The CSV includes ranges. Small or overlapping
+  differences warrant a repeat. Counts describe this workload mix only.
+- The scaled Ridge test fits and predicts 32 new rows. The broad sweep
+  compares against a complete scikit-learn pipeline. The public sweep
+  compares against a specialized NumPy implementation using the same
+  regularization, intercept and scaling on well-conditioned features.
+  This separates the cost of general estimator validation from math.
+- Random timings include construction of a new legacy RandomState per call.
+  They do not represent a long-lived generator. Sparse inputs are tridiagonal
+  SPD systems. Prepared inputs already have the required index representation.
+  Default comparisons use finite values with absolute tolerance 1e-10 and
+  relative tolerance 1e-9. The JSON gives per-case tolerances for the broad
+  sweep. Addition, cumulative sum and sorting require exact equality.
+
+## General array workloads
+
+After the release build, run the following in two fresh processes. Set the
+thread limits from the first example. On Linux, prefix each invocation with
+`taskset -c N` to use a particular allowed logical CPU.
+
+```sh
+PYTHONPATH=. python3 benchmarks/general.py build/general-1.json
+PYTHONPATH=. python3 benchmarks/general.py build/general-2.json --seed 2944 --reverse
+```
+
+Use `--before /path/to/previous-build` to include a separately built source
+tree with its own generated Python adapter, header and library under build/.
+Leave BLOOD_MATH_LIBRARY unset in that mode. Both Blood versions are timed
+through their public APIs. The previous version is excluded from the fastest
+NumPy reference. Each JSON file includes per-input hashes, the library
+hashes, timings, errors, reference names and thread settings.
+
+The suite covers ten operations at nine vector lengths from 8 to 1,048,579.
+The last size includes an incomplete SIMD block. Each input uses binary
+fractions with explicit zeros. Products accumulate factors near one to avoid
+overflow or underflow. The polynomial has degree seven. The sweep runs 11
+measured batches after three warm-ups, alternating call order, and checks
+all elements of each batch's last result. Addition, scans, counts and ranges
+require exact agreement. Other comparisons use the public sweep tolerances.
+
+Compare the fastest NumPy median in each run with Blood at the same shape.
+Controls include reusable outputs, ufunc scans, a preallocated comparison
+mask for nonzero counts, and in-place Horner evaluation. The variance and
+standard deviation controls include a centered dot product and the raw
+second-moment identity. The raw identity is included only on these
+well-conditioned inputs. It can lose precision on data with a large offset.
+Use the separate 94-case public benchmark for continuity with older runs.
+The two workloads overlap, so their win counts are reported separately.
+
+## Checking the Python adapter
+
+The small sweep uses normal draws with every eighth entry set to zero
+starting at index five. It tests 1, 4, 8, 16, 32, 64, 128, 256, 512, 1,024
+and 4,096 elements. Run the three suites twice on each machine. Use a
+single NumPy wheel version for all runs, the thread limits above, and a
+shared public input file. Generate that file on one host and copy it to the
+other. The exact input digests are checked across hosts. Small and general
+use two different seeds. Public repeats the same inputs.
+
+```sh
+# On one machine, from the repository root
+PYTHONPATH=.:benchmarks python3 -c 'import numpy as np, public; np.savez("build/inputs.npz", **dict(public.fixtures()))'
+
+# On each machine, use the real pre-change source tree if available.
+# This portable comparison copies the package and same Blood build without
+# the CPython extension. Run in a fresh directory for the baseline.
+export PYTHONPATH=.
+unset BLOOD_MATH_LIBRARY BLOOD_MATH_DISABLE_FAST BLOOD_BRIDGE_DISABLE_FAST
+base=$(mktemp -d)
+mkdir -p "$base/build"
+cp -R blood_math "$base/"
+find "$base/blood_math/_bridge" -name '_accelerated*.so' -delete
+cp build/bmath.h "$(python3 -c 'import blood_math;print(blood_math.library_path())')" "$base/build/"
+host=mac  # use linux on the second machine
+dir=build/results/$host
+mkdir -p "$dir"
+for run in 1 2; do
+  set --
+  if [ "$run" = 2 ]; then set -- --seed 2944 --reverse; fi
+  python3 benchmarks/general.py "$dir/small-$run.json" --small --before "$base" "$@"
+  python3 benchmarks/general.py "$dir/general-$run.json" --before "$base" "$@"
+  python3 benchmarks/public.py "$dir/public-$run.json" --fixtures build/inputs.npz --before "$base"
+done
+python3 benchmarks/accuracy.py "$dir"/small-*.json --csv "$dir/accuracy.csv"
+
+# After collecting both result folders on one host
+python3 benchmarks/verify_bridge.py build/results
+```
+
+Every warm-up and timed batch checks its final result outside the timer.
+With identical Blood libraries the run fails on any changed output bit
+between adapters. Each result records shape and dtype checks, the number
+of differing elements, the first unequal pair and its binary representation
+when present, and maximum absolute error. Numeric tolerances guard the run.
+A case counts as an exact win only if every run beats the fastest measured
+NumPy median and the Blood result, the default NumPy API and the fastest
+NumPy alternative all agree bit for bit. This includes the signs of zeros.
+Sorting may permute tied positive and negative zeros. These discrepancies
+remain visible and disqualify the case. `verify_bridge.py` independently
+checks sample counts, medians, classification, input digests and builds.
+The three suites overlap. Report their counts separately.
+
+`accuracy.py` independently converts the binary64 inputs to integers with a
+common denominator. It computes exact sums and population variances and
+checks standard-deviation rounding against squared midpoints. Agreement
+with NumPy and nearest rounding of the mathematical result are separate
+questions. The accuracy audit never promotes a timing to an exact win.
+
+## Comparing the reduction kernels
+
+Use the real pre-change build with a compiled adapter as `base` in the
+instructions above. Run the small and general suites twice per host with
+NumPy 2.4.6. Use `python3 benchmarks/verify_bridge.py build/results --reductions`
+to check the measurements. This mode requires a different kernel binary
+for the baseline and permits changes only in sum, variance and standard
+deviation. Each must match the named NumPy result bit for bit. The standard
+adapter check still requires the same binary and the same outputs throughout.
+
+The CSV distinguishes a faster exact result against the named NumPy call
+from the stricter comparison with the fastest tested formula. Some alternate
+variance formulas round differently from `np.var`. An exact win against the
+fastest implementation requires agreement with both. The accuracy audit
+also evaluates the stable method against independently rounded values.
+
+## Checking exponential parity
+
+Start with the pre-exp build that already has NumPy-order reductions. Use
+it as `base` for the small and general runs described above. Keep its native
+binary and adapters in a separate directory. Use the same compiler, release
+flags and NumPy 2.4.6 on the new build. On each machine, run the following
+after both seeds have finished. Here `dir` is the host's results directory.
+
+```sh
+PYTHONPATH=. python3 benchmarks/exp_parity.py "$dir/exp.json" --measurements "$dir"
+```
+
+The replay reconstructs each operand and checks its hash against the timed
+input. Native values must match each named NumPy result in dtype, shape
+and bytes. Node hashes the actual buffers returned by the import-free Wasm
+module. The JS wire format uses flat float64 values, including integer counts
+that are exactly representable at these sizes. These replays are untimed.
+
+The exponential checks also cover binary64 bit patterns, both sides of
+range-reduction boundaries, overflow thresholds, gradual underflow and
+values near zero. They record independent NumPy output hashes for each
+platform and evaluate both explicit profiles on both targets. The default
+profile must match the local reference. Inputs that the finite-only API
+rejects are tested separately in the package suite.
+
+Collect both host directories and run
+`python3 benchmarks/verify_bridge.py build/results --exp`. This mode only
+permits exp to change relative to the old kernel. It requires exact
+agreement with every named NumPy call and verifies each explicit profile
+against the corresponding machine's output hashes on both hosts. The
+fastest-formula timing gate still requires that formula to match as well.
+
+## Small Python calls
+
+Use two independently installed wheels with the same Blood library and
+different adapters. `OLD` contains the baseline's `blood_math` directory.
+Run from a shell with the candidate package on `PYTHONPATH`.
+
+```sh
+for seed in 8127 2944 5161 9053 4567 9124 7228; do
+  python3 benchmarks/small_calls.py "calls-$seed.json" --seed "$seed" --before "$OLD"
+done
+```
+
+Each process shuffles all lengths from 1 through 128 for exp. It also runs
+add and exp(add(x, y)) at seven lengths. Every batch times 1,200 direct
+calls on prepared inputs. Three warmups precede 15 measured batches per
+method, with shuffled order each round. Distinguish fresh results from
+positional and keyword reuse. Check the destination identity, all bytes of
+the last result and both inputs outside each timer. Report the median of
+the seven per-run median ratios, plus the range and individual win count.
+Do not treat a small median difference as a reliable win in every process.
+
+For an optional independent accuracy check, install `gmpy2==2.3.2` and run
+`python3 benchmarks/exp_rounding.py rounding.json`. This computes the
+nearest binary64 exponential with MPFR for the full stress suite and the
+grid in the parity tests. For every miss, both directed 192-bit bounds must
+also round to the same reference value. The sample includes boundary cases
+and repeated inputs. Its error rates depend on that distribution.
+
+## Daily financial series
+
+Use a built sibling NanuQuant Blood checkout at 2849c0380ae954c7908793de9f35b56e883e40d7
+with the Python and TypeScript reference checkouts from its setup script.
+The Python environment must have access to the pinned Polars wheel. This
+command reads existing fixtures and binaries without changing that checkout.
+
+```sh
+root=../nanuquant-blood
+"$root/.work/py/.venv/bin/python" benchmarks/daily.py "$root" build/daily-fast.json
+"$root/.work/py/.venv/bin/python" benchmarks/daily.py "$root" build/daily-repeat.json
+```
+
+For SPY, QQQ and BND the runner takes 503 consecutive rows and compares each
+of the 252 trailing 252-session windows against the Python and TypeScript
+implementations. It checks volatility, downside deviation, maximum drawdown,
+Sharpe and Sortino using 1e-12 absolute and 1e-9 relative tolerance. Only
+finite returns above −100% are in scope. The runner rejects gaps and ruin.
+The JSON retains dates, all five values per implementation, input hashes,
+source revisions and binary hashes. Each batch contains preassembled windows.
+This measures a call to compute five metrics on each window, excluding window
+construction, retrieval and parsing. This is the existing NanuQuant port.
+It has no dependency on the Blood Math candidate.
+
+Native and both NumPy implementations run in rotating order. Both NumPy paths
+reuse scratch and output. The second uses fmax for finite inputs and a
+specialized vector dot path for one window. Node runs its own separate timing
+session. Each client verifies full output after every batch. Timing reports
+use the median of 15 batches. Compare Python with Python for adoption decisions.

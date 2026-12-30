@@ -17,7 +17,7 @@ case $(uname -s) in
 esac
 cp packaging/{pyproject.toml,setup.py} "$stage/python/"
 cp blood_math/*.py "$out"/{bmath.h,bmath."$ext",version.txt} "$py/"
-cp blood_math/_bridge/{*.py,LICENSE} "$py/_bridge/"
+cp blood_math/_bridge/{*.py,_accelerated.c,LICENSE} "$py/_bridge/"
 cp packaging/package.json js/index.{mjs,d.mts} "$out"/{bmath.wasm,version.txt} "$js/"
 cp js/_bridge/{*.mjs,*.d.mts,LICENSE} "$js/_bridge/"
 cp examples/example.c "$out"/{bmath.h,bmath."$ext",version.txt} "$native/"
@@ -35,8 +35,9 @@ unset BLOOD_MATH_LIBRARY
 export PYTHONPATH="$stage/check/site"
 python3 -m pip install --no-index --no-deps -q --target site "$stage"/packages/*.whl
 npm install --prefix "$PWD" --ignore-scripts --no-audit --offline --no-fund "$stage"/packages/*.tgz
-cp "$root"/tests/{parity.mjs,parity.py,consumer.mts} .
+cp "$root"/tests/{parity.mjs,parity.py,consumer.mts,adapter.py} .
 tsc --strict --noEmit --target es2022 --module nodenext consumer.mts
+python3 adapter.py
 python3 parity.py --installed
 mkdir -p "$out/packages"
 cp "$stage"/packages/* "$out/packages/"

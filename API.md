@@ -17,6 +17,8 @@ otherwise indicated. See [the declarations](js/index.d.mts) for all signatures.
 | --- | --- | --- |
 | `bm.exp(x)`, etc. | `math.unary("exp", x)` | Apply a unary function to each value |
 | `bm.add(x, y)`, etc. | `math.binary("add", x, y, xcols, ycols)` | Broadcast either singleton dimension |
+| `bm.polyval(coeffs, x)` | `math.polyval(coeffs, x)` | Evaluate a polynomial at every element, highest degree first |
+| `bm.count_nonzero(x, axis=1)` | `math.reduce("count_nonzero", x, cols, 1)` | Count nonzero values in each row |
 | `bm.clip(x, lo, hi)` | `math.clip(x, lo, hi)` | Clamp to ordered finite endpoints |
 | `bm.mean(x, axis=0)`, etc. | `math.reduce("mean", x, cols, 0)` | Reduce down each column |
 | `bm.softmax(x, axis=-1)` | `math.softmax(x, cols, 1)` | Max-shifted softmax along each row |
@@ -30,13 +32,13 @@ otherwise indicated. See [the declarations](js/index.d.mts) for all signatures.
 | `bm.fit_ridge(x, y, alpha=1)` | `math.fitRidge(x, y, cols, 1)` | Fit a standardized Ridge model |
 | `model.predict(x)` | `math.predict(x, model)` | One prediction per row |
 
-Unary operation codes in order from 0 are `abs`, `sqrt`, `exp`, `log`,
+The first twelve unary operation codes in order from 0 are `abs`, `sqrt`, `exp`, `log`,
 `log1p`, `expm1`, `sin`, `cos`, `tanh`, `square`, `negative` and `sigmoid`.
-Binary codes are `add`, `subtract`, `multiply`, `divide`, `minimum`,
+The first seven binary codes are `add`, `subtract`, `multiply`, `divide`, `minimum`,
 `maximum` and `power`. JS defaults to treating each operand as a row.
 Represent a scalar by a one-element array and a column by specifying one column.
 
-Reduction codes are `sum`, `mean`, `var`, `std`, `min`, `max`, `argmin`,
+The first ten reduction codes are `sum`, `mean`, `var`, `std`, `min`, `max`, `argmin`,
 `argmax`, `norm` and `logsumexp`. In Python use `bm.linalg.norm` for the
 Euclidean or Frobenius norm. Python reductions accept `axis=None` for all
 values, negative axes and `keepdims=True`. Python returns the first index of
@@ -45,6 +47,149 @@ Use axis 0 for columns, 1 for rows, 2 for the full input. JS reductions
 default to axis 2. For variance and standard deviation pass an integer
 `ddof` from zero to one less than the number of observations. The default
 is zero. In JS this is argument five of `reduce`.
+
+For `polyval`, pass a nonempty vector of coefficients. For example,
+`bm.polyval([2, -3, 1], x)` computes 2x² − 3x + 1. A one-element vector
+gives a constant. Python preserves the shape of x. The native symbol
+`bm_polyval` takes the coefficient slice before the input and output slices.
+All coefficients, inputs and results must be finite.
+
+## Reusing a Python output
+
+`bm.exp(x, out=None, *, profile="auto")` and `bm.add(a, b, out=None)`
+accept a positional or keyword destination. Supply a writable, aligned,
+C-contiguous, native-endian float64 NumPy array of the exact result shape.
+The returned object is that array. Omitting it still allocates a fresh result.
+
+```python
+out = np.empty_like(x, dtype=np.float64, order="C")
+bm.add(x, y, out=out)
+bm.exp(out, out=out)
+```
+
+The computation finishes before writing to the destination. In-place use
+and overlapping slices are supported. A failed kernel leaves the destination
+unchanged. The default compiled views use bounded temporary storage for up
+to 256 values. Larger arrays, other argument forms and ctypes use an owned
+intermediate result. This interface does not accept NumPy ufunc tuples,
+dtype conversion of the destination or `where` masks.
+
+## Exponential profiles
+
+`bm.exp(x)` and `math.unary("exp", x)` compute the elementwise exponential
+in Blood. The inputs are converted to float64. The native and Wasm kernels
+use the same tables and explicit fused operations. NumPy is only needed as
+a reference for testing and for Python array storage.
+
+| Python `profile` or JS `expProfile` | Raw unary code | Rounding behavior |
+| --- | ---: | --- |
+| `auto` | 2 | Select the target's profile as described below |
+| `apple-arm64` | 35 | Apple Silicon, tested against NumPy 2.4.6 on M1 Pro |
+| `glibc-x86_64` | 36 | Linux x86-64 with glibc 2.41 and FMA, tested against NumPy 2.4.6 on i9-13900HK |
+| `portable` | 37 | Original `std.f64.exp` implementation |
+
+The native library uses the macOS or Linux profile for those respective
+build targets. Raw Wasm code 2 selects the portable algorithm. The JS adapter
+selects Apple on Node darwin/arm64, glibc on Node linux/x64 and portable in
+other environments, including browsers. For reproducible results across
+systems, pass the profile explicitly when constructing the JS client
+and as a keyword on Python calls.
+
+```python
+values = bm.exp(x, profile="glibc-x86_64")
+```
+
+```js
+const math = createMath(module, { expProfile: "glibc-x86_64" });
+const values = math.unary("exp", x);
+math.dispose();
+```
+
+These profiles describe two specific reference implementations. Other
+NumPy wheels, CPU dispatch paths, operating systems and math libraries
+can differ. For instance, the two tested systems return adjacent values
+for `exp(-0.9942169189453125)`. This only changes the standalone exponential.
+The implementations of sigmoid, softmax, expm1 and logsumexp are unchanged.
+Finite inputs below the representable output range round to zero. Nonfinite
+inputs and finite inputs whose exponentials overflow return status -2.
+
+The tables are generated from powers of two and logarithms at 90 and 120
+decimal digits of precision. Run `python3 scripts/generate.py --write` to
+refresh them. A normal build checks for drift. See
+[the cross-platform replay procedure](benchmarks/MEASURE.md#checking-exponential-parity)
+for the numerical and timing checks.
+
+## Reduction order
+
+The Python and JavaScript defaults for sum, mean, variance and standard
+deviation use raw reduction codes 15, 16, 17 and 18 respectively.
+They target the float64 [pairwise sum](https://github.com/numpy/numpy/blob/v2.4.6/numpy/_core/src/umath/loops_utils.h.src)
+and [centered second pass](https://github.com/numpy/numpy/blob/v2.4.6/numpy/_core/_methods.py)
+in NumPy 2.4.6. Contiguous inputs use groups of eight, a fixed addition tree
+through 128 elements, then recursive splits on eight-element boundaries.
+Columns with a stride greater than one accumulate in row order. Variance
+sums squared deviations directly without allocating a full temporary array.
+
+The reference is NumPy applied to the same nonempty C-contiguous float64
+data. Blood Math converts inputs before reduction. Other NumPy versions,
+float32 arithmetic, Fortran memory order or different iterator buffering
+can change the low bits. Nonfinite inputs and results still raise errors.
+Matching NumPy does not guarantee correct rounding of an exact real sum.
+
+The original Blood and C codes 0–3 still select the earlier algorithms.
+Request them with `bm.sum(x, method="stable")` or
+`bm.var(x, axis=1, ddof=1, method="stable")`. In JavaScript use
+`math.reduce("var", x, cols, 1, 1, "stable")`. A stable sum compensates
+for lost low bits. Use this when cancellation matters, for example when
+adding 1 between 1e16 and -1e16. The default returns 0 and the compensated
+sum returns 1. The stable method can also help when the variance is tiny
+compared to the magnitude of each observation.
+
+In stable mode, variance and standard deviation use a shifted sum of squares
+for whole arrays and contiguous rows of at least 128 elements. The shift is the median
+of the first, middle and last values. The kernel uses compensated sums of
+128-element blocks. When the correction would remove more than 15/16 of
+the squared total or the intermediate result is nonfinite, it repeats the
+calculation with the two-pass compensated algorithm. Rounding and speed
+can depend on input order. Column reductions retain the strided algorithm.
+
+## Additional experimental operations
+
+Unary codes 12–34 are tan, arcsin, arccos, arctan, sinh, cosh, exp2,
+log2, log10, cbrt, floor, ceil, trunc, rint, reciprocal, sign, positive,
+degrees, radians, logical_not, arcsinh, arccosh and arctanh. Binary codes
+7–20 are hypot, arctan2, copysign, logaddexp, logaddexp2, equal, not_equal,
+less, less_equal, greater, greater_equal, logical_and, logical_or and
+logical_xor. Reduction codes 10–14 are prod, any, all, ptp and count_nonzero.
+Count results use NumPy's index-sized integer type in Python and float64
+on the wire. Both signs of zero count as zero. Logical
+and comparison results are boolean in Python and 0 or 1 on the wire.
+
+- `gather(x, shape, strides, offset)` copies a view from flat storage.
+  Up to 64 positive dimensions are supported. Strides count elements,
+  including zero and negative strides. Python accepts a keyword dtype.
+  JS accepts a fifth numeric argument. Codes 0–3 select float64, float32,
+  int32 with truncation in range, or bool. Transport remains float64.
+- `sort` defaults to the last axis in Python. `cumsum` and `cumprod`
+  default to flattening. JS uses `sortRows(x, width)` and `scan(x, width, op)`.
+  Codes 0–3 select cumulative sum, product, minimum and maximum.
+- `sample(seed, distribution, size, first, second)` starts a fresh scalar-seeded
+  MT19937 sequence per call. It targets legacy NumPy RandomState. Uniform and
+  randint take ordered lower and upper bounds. The integer interval is half
+  open and must fit int32. Normal takes location and scale. Exponential takes
+  scale as the first parameter. Pass the scale explicitly.
+- `csr_matvec` and `csr_cg` (JS `csrMatvec`, `csrCg`) take data, integer column
+  indices, row pointers and a vector. Supply a symmetric positive definite
+  matrix for CG. It starts at zero, uses a relative residual tolerance and
+  returns an error when the limit is reached.
+- `linear_fit` and `linear_predict` (JS `linearFit`, `linearPredict`) use a
+  coefficient vector followed by an intercept. These models do no scaling.
+  Alpha zero uses SVD least squares. For positive alpha, ratio zero uses
+  Ridge with an unnormalized sum of squared errors. Positive ratios through
+  one use the scikit-learn ElasticNet objective with cyclic coordinate
+  updates. Convergence uses maximum coefficient change relative to the
+  largest coefficient. No dual-gap guarantee is provided. The fit supports
+  up to 1,024 columns and 4,194,304 entries subject to SVD limits.
 
 ## Linear algebra
 

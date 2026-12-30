@@ -1,0 +1,15 @@
+{
+  "Dense": {
+    "exp": {"out": true, "method": "unary", "derive": {"op": 2}, "output": "like.x"},
+    "add": {"out": true, "method": "binary", "arrays": {"b": "same"}, "derive": {"acols": "a.cols", "bcols": "b.cols", "op": 0}, "output": "like.a"},
+    "cumsum": {"method": "scan", "derive": {"width": "x.length", "op": 0}, "output": "flat.x"},
+    "cumprod": {"method": "scan", "derive": {"width": "x.length", "op": 1}, "output": "flat.x"},
+    "count_nonzero": {"method": "reduce_axis", "derive": {"cols": "x.cols", "axis": 2, "ddof": 0, "op": 14}, "output": "scalar.x", "scalar_types": {"argument": "op", "index": [14]}},
+    "unary": {"method": "unary", "output": "like.x"},
+    "binary": {"method": "binary", "arrays": {"b": "same"}, "derive": {"acols": "a.cols", "bcols": "b.cols"}, "output": "like.a"},
+    "reduce": {"method": "reduce_axis", "derive": {"cols": "x.cols", "axis": 2, "ddof": 0}, "output": "scalar.x", "scalar_types": {"argument": "op", "index": [6, 7, 14], "bool": [11, 12]}},
+    "scan": {"method": "scan", "derive": {"width": "x.length"}, "output": "flat.x"},
+    "polyval": {"method": "polyval", "arrays": {"coeffs": "vector"}, "output": "like.x"},
+    "sort": {"method": "sort_rows", "arrays": {"x": "rows"}, "derive": {"width": "x.cols"}, "output": "like.x"}
+  }
+}

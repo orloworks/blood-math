@@ -64,30 +64,38 @@ priv fn fit_ridge(x: [f64], y: [f64], cols: u32, alpha: f64, blocked: bool, mut 
     if status != 1 { return status }
     let bias = column_mean(y,1,0)
     if !std.f64.is_finite(bias) { return -2 }
-    let centered: Vec<f64> = Vec.filled(n,0.0)
     let z: Vec<f64> = Vec.filled(x.len(),0.0)
-    for i in 0..n {
-        centered[i] = y[i]-bias
-        for j in 0..p { z[i*p+j] = (x[i*p+j]-out[j])/out[p+j] }
-    }
-    // sklearn's Ridge centers the standardized inputs again when fitting an intercept.
     let shift: Vec<f64> = Vec.filled(p,0.0)
-    for j in 0..p {
-        shift[j] = column_mean(z.view_of(),p,j)
-        for i in 0..n { z[i*p+j] -= shift[j] }
-    }
     let a: Vec<f64> = Vec.filled(p*p,0.0)
     let b: Vec<f64> = Vec.filled(p,0.0)
+    // sklearn centers the standardized columns a second time. Traverse
+    // columns contiguously, preserving each column's summation order.
+    let errors: Vec<f64> = Vec.filled(p,0.0)
+    for i in 0..n {
+        for j in 0..p {
+            let k = i*p+j
+            let value = (x[k]-out[j])/out[p+j]
+            z[k] = value
+            let v = (value-z[j])-errors[j]
+            let t = shift[j]+v
+            errors[j] = (t-shift[j])-v
+            shift[j] = t
+        }
+    }
+    for j in 0..p { shift[j] = z[j]+shift[j]/n.to_f64() }
+    // Accumulate X^T y while writing the centered rows.
+    for i in 0..n {
+        let target = y[i]-bias
+        for j in 0..p {
+            let value = z[i*p+j]-shift[j]
+            z[i*p+j] = value
+            b[j] += value*target
+        }
+    }
     let gram_status = if blocked { symmetric_gram(z.view_of(),cols,mut a.view_of_mut()) }
                       else { reference_gram(z.view_of(),cols,mut a.view_of_mut()) }
     if gram_status != 1 { return gram_status }
     for j in 0..p { a[j*p+j] += alpha }
-    provide { blas.Ref } {
-        match try blas.Blas.dgemv(.Trans,n,p,1.0,z.view_of(),p,centered.view_of(),1,0.0,mut b.view_of_mut(),1) {
-            .Err(_) => return -1,
-            .Ok(_) => {},
-        }
-    }
     let solution = factor_solve(mut a.view_of_mut(),mut b.view_of_mut())
     if solution != 1 { return solution }
     let intercept = bias

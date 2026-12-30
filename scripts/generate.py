@@ -3,9 +3,10 @@
 from argparse import ArgumentParser
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
+
+import exp_tables
 
 root = Path(__file__).resolve().parents[1]
 contract = root / "dense.json"
@@ -40,30 +41,22 @@ def exports():
 
 
 def adapters(src):
-    py, js = root / "blood_math/_bridge", root / "js/_bridge"
-    py.mkdir(exist_ok=True)
-    js.mkdir(exist_ok=True)
     subprocess.run(
-        [sys.executable, "-m", "blood_bridge", str(contract), "--out", str(py)],
-        cwd=src,
+        [
+            sys.executable,
+            str(src / "scripts/embed.py"),
+            str(contract),
+            str(root / "blood_math/_bridge"),
+            "--module",
+            "dense",
+            "--js-out",
+            str(root / "js/_bridge"),
+            "--views",
+            str(root / "array_views.json"),
+            "--compile",
+        ],
         check=True,
     )
-    for name in ("__init__.py", "contract.py", "native.py", "policy.py"):
-        shutil.copyfile(src / "blood_bridge" / name, py / name)
-    for name in ("index.mjs", "index.d.mts", "policy.mjs"):
-        shutil.copyfile(src / "js" / name, js / name)
-    for target in (py, js):
-        shutil.copyfile(src / "LICENSE", target / "LICENSE")
-    adapter = py / "dense.py"
-    adapter.write_text(
-        adapter.read_text().replace("from blood_bridge import", "from . import")
-    )
-    for name in ("dense.mjs", "dense.d.mts"):
-        path = py / name
-        (js / name).write_text(
-            path.read_text().replace("@orloworks/blood-bridge", "./index.mjs")
-        )
-        path.unlink()
 
 
 if __name__ == "__main__":
@@ -78,9 +71,15 @@ if __name__ == "__main__":
     )
     options = parser.parse_args()
     target = root / "bridge/exports.blood"
-    if options.write:
-        target.write_text(exports())
-    elif target.read_text() != exports():
-        raise SystemExit("Exports changed. Run python3 scripts/generate.py --write")
+    for path, expected in [
+        (target, exports()),
+        (exp_tables.TARGET, exp_tables.render()),
+    ]:
+        if options.write:
+            path.write_text(expected)
+        elif not path.exists() or path.read_text() != expected:
+            raise SystemExit(
+                f"Stale {path.name}. Run python3 scripts/generate.py --write"
+            )
     if options.bridge:
         adapters(options.bridge.resolve())

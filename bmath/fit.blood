@@ -1,0 +1,99 @@
+namespace bmath
+
+// Cyclic coordinate descent. residual = y - Xw is updated in place so an
+// entire sweep is O(rows * columns) and needs no dense Gram matrix.
+priv fn coordinate_fit(x: [f64], mut residual: [f64], l1: f64, l2: f64, tol: f64, limit: u32, mut weights: [f64]) -> i32 {
+    let n = residual.len()
+    let p = weights.len()
+    let norm: Vec<f64> = Vec.filled(p,l2)
+    for j in 0..p {
+        weights[j] = 0.0
+        for i in 0..n { norm[j] += x[i*p+j]*x[i*p+j] }
+        if !std.f64.is_finite(norm[j]) { return -2 }
+    }
+    for _ in 0..limit.to_u64() {
+        let delta = 0.0
+        let scale = 0.0
+        for j in 0..p {
+            if norm[j] == 0.0 { continue }
+            let old = weights[j]
+            let dot = 0.0
+            for i in 0..n {
+                let v = x[i*p+j]
+                dot += v*(residual[i]+old*v)
+            }
+            if !std.f64.is_finite(dot) { return -2 }
+            let beta = std.f64.copysign(std.f64.max(0.0,std.f64.abs(dot)-l1),dot)/norm[j]
+            weights[j] = beta
+            let change = beta-old
+            if change != 0.0 {
+                for i in 0..n { residual[i] -= change*x[i*p+j] }
+            }
+            delta = std.f64.max(delta,std.f64.abs(change))
+            scale = std.f64.max(scale,std.f64.abs(beta))
+        }
+        if delta <= tol*scale { return 1 }
+    }
+    -4
+}
+
+/// Single-output OLS (alpha=0), Ridge (ratio=0), ElasticNet or Lasso
+/// (ratio=1). Ridge uses sklearn's unnormalized sum of squared errors.
+pub fn linear_fit(x: [f64], y: [f64], cols: u32, alpha: f64, ratio: f64, intercept: u32, tol: f64, limit: u32, mut out: [f64]) -> i32 {
+    let p = cols.to_u64()
+    let n = y.len()
+    if p == 0 || p > 1024 || n == 0 || x.len() != n*p || x.len() > 4194304 || out.len() != p+1 { return -1 }
+    if !(alpha >= 0.0 && ratio >= 0.0 && ratio <= 1.0 && tol > 0.0 && tol < 1.0) || limit == 0 || intercept > 1 { return -3 }
+    if !std.f64.is_finite(alpha) || !finite(x) || !finite(y) { return -2 }
+    let means: Vec<f64> = Vec.filled(p,0.0)
+    let z: Vec<f64> = Vec.filled(x.len(),0.0)
+    let residual: Vec<f64> = Vec.filled(n,0.0)
+    let bias = if intercept == 1 { column_mean(y,1,0) } else { 0.0 }
+    for j in 0..p {
+        if intercept == 1 { means[j] = column_mean(x,p,j) }
+        for i in 0..n { z[i*p+j] = x[i*p+j]-means[j] }
+    }
+    for i in 0..n { residual[i] = y[i]-bias }
+    if alpha == 0.0 {
+        let cutoff = std.f64.max(n.to_f64(),p.to_f64())*2.220446049250313e-16
+        let status = least_squares(z.view_of(),residual.view_of(),cols,cutoff,mut out)
+        if status != 1 { return status }
+    } else if ratio == 0.0 {
+        let a: Vec<f64> = Vec.filled(p*p,0.0)
+        let status = gram(z.view_of(),cols,mut a.view_of_mut())
+        if status != 1 { return status }
+        for j in 0..p {
+            a[j*p+j] += alpha
+            out[j] = 0.0
+            for i in 0..n { out[j] += z[i*p+j]*residual[i] }
+        }
+        let code = factor_solve(mut a.view_of_mut(),mut out[0..p])
+        if code != 1 { return code }
+    } else {
+        let penalty = alpha*n.to_f64()
+        if !std.f64.is_finite(penalty) { return -2 }
+        let status = coordinate_fit(z.view_of(),mut residual.view_of_mut(),penalty*ratio,penalty*(1.0-ratio),tol,limit,mut out[0..p])
+        if status != 1 { return status }
+    }
+    out[p] = bias
+    for j in 0..p { out[p] -= means[j]*out[j] }
+    if finite(out) { 1 } else { -2 }
+}
+
+pub fn linear_predict(x: [f64], model: [f64], mut out: [f64]) -> i32 {
+    if model.len() < 2 || out.len() == 0 { return -1 }
+    let p = model.len()-1
+    if x.len()%p != 0 || x.len()/p != out.len() { return -1 }
+    for i in 0..out.len() {
+        let v = 0.0
+        for j in 0..p { v += x[i*p+j]*model[j] }
+        out[i] = v+model[p]
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "linear regression with intercept" {
+    let z: [f64;2] = [0.0;2]
+    assert linear_fit([1.0,2.0,3.0],[3.0,5.0,7.0],1,0.0,0.0,1,1e-10,100,mut z) == 1
+    assert std.f64.abs(z[0]-2.0) < 1e-10 && std.f64.abs(z[1]-1.0) < 1e-10
+}

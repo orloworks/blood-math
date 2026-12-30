@@ -108,3 +108,48 @@ pub fn svd(x: [f64], cols: u32, mut out: [f64]) -> i32 {
 pub fn least_squares(x: [f64], y: [f64], cols: u32, rcond: f64, mut out: [f64]) -> i32 {
     bmath.least_squares(x, y, cols, rcond, mut out)
 }
+
+@export("bm_gather")
+pub fn gather(x: [f64], shape: [f64], strides: [f64], offset: u32, dtype: u32, mut out: [f64]) -> i32 {
+    bmath.gather(x, shape, strides, offset, dtype, mut out)
+}
+
+@export("bm_sample")
+pub fn sample(seed: u32, dist: u32, first: f64, second: f64, mut out: [f64]) -> i32 {
+    bmath.sample(seed, dist, first, second, mut out)
+}
+
+@export("bm_csr_matvec")
+pub fn csr_matvec(data: [f64], indices: [f64], indptr: [f64], x: [f64], mut out: [f64]) -> i32 {
+    bmath.csr_matvec(data, indices, indptr, x, mut out)
+}
+
+@export("bm_csr_cg")
+pub fn csr_cg(data: [f64], indices: [f64], indptr: [f64], rhs: [f64], tol: f64, limit: u32, mut out: [f64]) -> i32 {
+    bmath.csr_cg(data, indices, indptr, rhs, tol, limit, mut out)
+}
+
+@export("bm_linear_fit")
+pub fn linear_fit(x: [f64], y: [f64], cols: u32, alpha: f64, ratio: f64, intercept: u32, tol: f64, limit: u32, mut out: [f64]) -> i32 {
+    bmath.linear_fit(x, y, cols, alpha, ratio, intercept, tol, limit, mut out)
+}
+
+@export("bm_linear_predict")
+pub fn linear_predict(x: [f64], model: [f64], mut out: [f64]) -> i32 {
+    bmath.linear_predict(x, model, mut out)
+}
+
+@export("bm_scan")
+pub fn scan(x: [f64], width: u32, op: u32, mut out: [f64]) -> i32 {
+    bmath.scan(x, width, op, mut out)
+}
+
+@export("bm_sort_rows")
+pub fn sort_rows(x: [f64], width: u32, mut out: [f64]) -> i32 {
+    bmath.sort_rows(x, width, mut out)
+}
+
+@export("bm_polyval")
+pub fn polyval(coeffs: [f64], x: [f64], mut out: [f64]) -> i32 {
+    bmath.polyval(coeffs, x, mut out)
+}

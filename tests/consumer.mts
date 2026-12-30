@@ -7,6 +7,7 @@ import {
 
 declare const module: WebAssembly.Module;
 const math: BloodMath = createMath(module);
+createMath(module, { expProfile: "glibc-x86_64" }).dispose();
 const a = new Float64Array([1, 2, 3, 4]);
 const b = [1, 2];
 const x = math.raw.prepare(a);
@@ -15,7 +16,10 @@ const arrays: Float64Array[] = [
   math.unary("sigmoid", x),
   math.binary("divide", x, b, 2),
   math.clip(x, -1, 1),
+  math.polyval(b, x),
+  math.reduce("count_nonzero", x),
   math.reduce("std", x, 2, 1),
+  math.reduce("var", x, 2, 1, 1, "stable"),
   math.softmax(x, 2),
   math.transpose(x, 2),
   math.matmul(x, x, 2),

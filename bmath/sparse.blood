@@ -1,0 +1,81 @@
+namespace bmath
+
+// CSR permits duplicate columns, unsorted entries and empty rows.
+priv fn validate_csr(data: [f64], indices: [f64], indptr: [f64], x: [f64], rows: u64) -> i32 {
+    if data.len() != indices.len() || indptr.len() != rows+1 || rows == 0 || x.len() == 0 { return -1 }
+    if indptr[0] != 0.0 || indptr[rows] != data.len().to_f64() { return -1 }
+    for j in 1..indptr.len() {
+        let k = indptr[j]
+        if !(k >= indptr[j-1] && k <= data.len().to_f64() && std.f64.floor(k) == k) { return -1 }
+    }
+    for k in indices {
+        if !(k >= 0.0 && k < x.len().to_f64() && std.f64.floor(k) == k) { return -1 }
+    }
+    if !finite(data) || !finite(x) { return -2 }
+    1
+}
+
+priv fn spmv(data: [f64], indices: [f64], indptr: [f64], x: [f64], mut out: [f64]) {
+    for i in 0..out.len() {
+        let value = 0.0
+        for k in indptr[i].to_u64()..indptr[i+1].to_u64() {
+            value += data[k]*x[indices[k].to_u64()]
+        }
+        out[i] = value
+    }
+}
+
+pub fn csr_matvec(data: [f64], indices: [f64], indptr: [f64], x: [f64], mut out: [f64]) -> i32 {
+    let status = validate_csr(data,indices,indptr,x,out.len())
+    if status != 1 { return status }
+    spmv(data,indices,indptr,x,mut out)
+    if finite(out) { 1 } else { -2 }
+}
+
+priv fn inner_product(x: [f64], y: [f64]) -> f64 {
+    let total = Sum {}
+    for i in 0..x.len() { accumulate(mut total,x[i]*y[i]) }
+    total.high+total.low
+}
+
+/// Conjugate gradients for SPD systems. Starting point is zero.
+pub fn csr_cg(data: [f64], indices: [f64], indptr: [f64], rhs: [f64], tol: f64, limit: u32, mut out: [f64]) -> i32 {
+    let n = rhs.len()
+    if n != out.len() || n > 8388608 { return -1 }
+    if !(tol > 0.0 && tol < 1.0) || limit == 0 { return -3 }
+    let status = validate_csr(data,indices,indptr,rhs,n)
+    if status != 1 { return status }
+    let r: Vec<f64> = Vec.filled(n,0.0)
+    let p: Vec<f64> = Vec.filled(n,0.0)
+    let ap: Vec<f64> = Vec.filled(n,0.0)
+    for i in 0..n { out[i] = 0.0; r[i] = rhs[i]; p[i] = rhs[i] }
+    let rr = inner_product(rhs,rhs)
+    if !std.f64.is_finite(rr) { return -2 }
+    if rr == 0.0 {
+        for v in rhs { if v != 0.0 { return -2 } }
+        return 1
+    }
+    let target = tol*tol*rr
+    for _ in 0..limit.to_u64() {
+        spmv(data,indices,indptr,p.view_of(),mut ap.view_of_mut())
+        let den = inner_product(p.view_of(),ap.view_of())
+        if !std.f64.is_finite(den) { return -2 }
+        if den <= 0.0 { return -3 }
+        let alpha = rr/den
+        for i in 0..n { out[i] += alpha*p[i]; r[i] -= alpha*ap[i] }
+        let next = inner_product(r.view_of(),r.view_of())
+        if !std.f64.is_finite(next) { return -2 }
+        if next <= target { return if finite(out) { 1 } else { -2 } }
+        let beta = next/rr
+        for i in 0..n { p[i] = r[i]+beta*p[i] }
+        rr = next
+    }
+    -4
+}
+
+test "CSR solve and invalid column" {
+    let out: [f64;2] = [0.0;2]
+    assert csr_cg([2.0,4.0],[0.0,1.0],[0.0,1.0,2.0],[2.0,8.0],1e-10,10,mut out) == 1
+    assert std.f64.abs(out[0]-1.0) < 1e-12 && std.f64.abs(out[1]-2.0) < 1e-12
+    assert csr_matvec([1.0],[0.5],[0.0,1.0,1.0],[3.0],mut out) == -1
+}

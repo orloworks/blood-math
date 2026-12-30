@@ -1,0 +1,84 @@
+namespace bmath
+
+// Shape and strides share the bridge's binary64 transport. Validate integral
+// values and both extremes of the reachable interval before indexing.
+pub fn gather(x: [f64], shape: [f64], strides: [f64], offset: u32, dtype: u32, mut out: [f64]) -> i32 {
+    let rank = shape.len()
+    if rank > 64 || rank != strides.len() || offset.to_u64() >= x.len() || out.len() == 0 || out.len() >= 268435456 { return -1 }
+    if dtype > 3 { return -3 }
+    let dims: [u64;64] = [1;64]
+    let step: [i64;64] = [0;64]
+    let count = 1u64
+    let low = offset.to_i64()
+    let high = low
+    for j in 0..rank {
+        let d = shape[j]
+        let s = strides[j]
+        if !(d >= 1.0 && d <= 268435456.0 && std.f64.floor(d) == d && std.f64.abs(s) <= 4294967295.0 && std.f64.floor(s) == s) { return -1 }
+        dims[j] = d.to_u64()
+        step[j] = s.to_i64()
+        if dims[j] > out.len()/count { return -1 }
+        count *= dims[j]
+        let span = (dims[j]-1).to_i64()*step[j]
+        if span < 0 { low += span } else { high += span }
+        if low < 0 || high.to_u64() >= x.len() { return -1 }
+    }
+    if count != out.len() { return -1 }
+    for i in 0..count {
+        let k = i
+        let pos = offset.to_i64()
+        for t in 0..rank {
+            let j = rank-1-t
+            pos += (k%dims[j]).to_i64()*step[j]
+            k /= dims[j]
+        }
+        let v = x[pos.to_u64()]
+        if !std.f64.is_finite(v) { return -2 }
+        if dtype == 2 && (v < -2147483648.0 || v > 2147483647.0) { return -3 }
+        out[i] = if dtype == 1 { v.to_f32().to_f64() }
+                 else if dtype == 2 { v.to_i32().to_f64() }
+                 else if dtype == 3 { flag(v != 0.0) }
+                 else { v }
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+pub fn scan(x: [f64], width: u32, op: u32, mut out: [f64]) -> i32 {
+    let p = width.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || x.len() != out.len() { return -1 }
+    if op > 3 { return -3 }
+    // Once a running sum or product becomes nonfinite, no subsequent
+    // addition or multiplication can make it finite. Check each row's end.
+    if op >= 2 && !finite(x) { return -2 }
+    for r in 0..(x.len()/p) {
+        let i = r*p
+        let acc = x[i]
+        out[i] = acc
+        for j in 1..p {
+            let k = i+j
+            let b = x[k]
+            acc = if op == 0 { acc+b } else if op == 1 { acc*b }
+                  else if op == 2 { std.f64.min(acc,b) } else { std.f64.max(acc,b) }
+            out[k] = acc
+        }
+        if !std.f64.is_finite(acc) { return -2 }
+    }
+    1
+}
+
+pub fn sort_rows(x: [f64], width: u32, mut out: [f64]) -> i32 {
+    let p = width.to_u64()
+    if p == 0 || x.len() == 0 || x.len()%p != 0 || x.len() != out.len() { return -1 }
+    if !finite(x) { return -2 }
+    for i in 0..x.len() { out[i] = x[i] }
+    for i in 0..(x.len()/p) { std.slice.sort_f64(mut out[i*p..(i+1)*p]) }
+    1
+}
+
+test "validate reversed and broadcast views before accessing storage" {
+    let z: [f64;4] = [0.0;4]
+    assert gather([1.0,2.0],[2.0,2.0],[0.0,-1.0],1,0,mut z) == 1
+    assert z[0] == 2.0 && z[3] == 1.0
+    assert gather([1.0,2.0],[2.0,2.0],[0.0,-1.0],0,0,mut z) == -1
+    assert scan([1.0,2.0,3.0,4.0],2,0,mut z) == 1 && z[3] == 7.0
+}

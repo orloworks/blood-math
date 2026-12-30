@@ -1,0 +1,74 @@
+namespace bmath
+
+// Scalar-seeded MT19937 and a 53-bit uniform constructed from two words.
+// Each call starts a new batch, with the same order as NumPy RandomState.
+priv struct Stream { words: [u64;624], next: u64 }
+
+priv fn word(mut rng: Stream) -> u64 {
+    if rng.next == 624 {
+        for i in 0..624 {
+            let pair = (rng.words[i] & 0x80000000) | (rng.words[(i+1)%624] & 0x7fffffff)
+            let mix = if (pair & 1) == 0 { 0u64 } else { 0x9908b0df }
+            rng.words[i] = rng.words[(i+397)%624] ^ (pair >> 1) ^ mix
+        }
+        rng.next = 0
+    }
+    let value = rng.words[rng.next]
+    rng.next += 1
+    value = value ^ (value >> 11)
+    value = value ^ ((value << 7) & 0x9d2c5680)
+    value = value ^ ((value << 15) & 0xefc60000)
+    value ^ (value >> 18)
+}
+
+priv fn uniform(mut rng: Stream) -> f64 {
+    let high = word(mut rng) >> 5
+    let low = word(mut rng) >> 6
+    ((high << 26) | low).to_f64()/9007199254740992.0
+}
+
+pub fn sample(seed: u32, dist: u32, first: f64, second: f64, mut out: [f64]) -> i32 {
+    if out.len() == 0 { return -1 }
+    if !std.f64.is_finite(first) || !std.f64.is_finite(second) { return -2 }
+    if dist > 3 || (dist == 0 && first > second) || (dist == 1 && second < 0.0) || (dist == 2 && first < 0.0) { return -3 }
+    if dist == 3 && (first < -2147483648.0 || second > 2147483648.0 || first >= second || std.f64.floor(first) != first || std.f64.floor(second) != second) { return -3 }
+    let rng = Stream { words: [0;624], next: 624 }
+    rng.words[0] = seed.to_u64()
+    for j in 1..624 {
+        let last = rng.words[j-1]
+        rng.words[j] = (1812433253*(last ^ (last >> 30))+j) & 0xffffffff
+    }
+    let i = 0u64
+    while i < out.len() {
+        if dist == 0 { out[i] = first+(second-first)*uniform(mut rng) }
+        else if dist == 1 {
+            let a = 2.0*uniform(mut rng)-1.0
+            let b = 2.0*uniform(mut rng)-1.0
+            let d = a*a+b*b
+            if d == 0.0 || d >= 1.0 { continue }
+            let scale = std.f64.sqrt(-2.0*std.f64.ln(d)/d)
+            out[i] = first+second*(scale*b)
+            if i+1 < out.len() {
+                i += 1
+                out[i] = first+second*(scale*a)
+            }
+        }
+        else if dist == 2 { out[i] = -first*std.f64.ln(1.0-uniform(mut rng)) }
+        else {
+            let upper = (second-first).to_u64()-1
+            let mask = 0u64
+            while mask < upper { mask = (mask << 1) | 1 }
+            let draw = word(mut rng) & mask
+            if draw > upper { continue }
+            out[i] = first+draw.to_f64()
+        }
+        i += 1
+    }
+    if finite(out) { 1 } else { -2 }
+}
+
+test "MT19937 seed zero" {
+    let out: [f64;2] = [0.0;2]
+    assert sample(0,0,0.0,1.0,mut out) == 1
+    assert out[0] == 0.5488135039273248 && out[1] == 0.7151893663724195
+}

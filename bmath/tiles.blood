@@ -1,0 +1,56 @@
+namespace bmath
+
+// Four rows share each pair of right-hand side loads. SIMD lanes represent
+// adjacent columns, preserving scalar accumulation order along k.
+priv fn multiply_tiles(a: [f64], b: [f64], m: u64, k: u64, n: u64, mut out: [f64]) {
+    let end = n-n%4
+    let bottom = m-m%4
+    for block in 0..(m/4) {
+        let i = block*4
+        for col in 0..(n/4) {
+            let j = col*4
+            let s00 = std.simd.f64x2.splat(0.0)
+            let s01 = s00; let s10 = s00; let s11 = s00
+            let s20 = s00; let s21 = s00; let s30 = s00; let s31 = s00
+            for l in 0..k {
+                let left = i*k+l
+                let right = l*n+j
+                let v = std.simd.f64x2.load_slice(b,right)
+                let w = std.simd.f64x2.load_slice(b,right+2)
+                let x0 = std.simd.f64x2.splat(a[left])
+                let x1 = std.simd.f64x2.splat(a[left+k])
+                let x2 = std.simd.f64x2.splat(a[left+2*k])
+                let x3 = std.simd.f64x2.splat(a[left+3*k])
+                s00 = s00+x0*v; s01 = s01+x0*w
+                s10 = s10+x1*v; s11 = s11+x1*w
+                s20 = s20+x2*v; s21 = s21+x2*w
+                s30 = s30+x3*v; s31 = s31+x3*w
+            }
+            let pos = i*n+j
+            std.simd.f64x2.store_slice(s00,mut out,pos)
+            std.simd.f64x2.store_slice(s01,mut out,pos+2)
+            std.simd.f64x2.store_slice(s10,mut out,pos+n)
+            std.simd.f64x2.store_slice(s11,mut out,pos+n+2)
+            std.simd.f64x2.store_slice(s20,mut out,pos+2*n)
+            std.simd.f64x2.store_slice(s21,mut out,pos+2*n+2)
+            std.simd.f64x2.store_slice(s30,mut out,pos+3*n)
+            std.simd.f64x2.store_slice(s31,mut out,pos+3*n+2)
+        }
+    }
+    for i in 0..m {
+        let start = if i < bottom { end } else { 0u64 }
+        for j in start..n {
+            let total = 0.0
+            for l in 0..k { total += a[i*k+l]*b[l*n+j] }
+            out[i*n+j] = total
+        }
+    }
+}
+
+test "packed tiles and both remainders" {
+    let a: [f64;15] = [2.0;15]
+    let b: [f64;15] = [3.0;15]
+    let c: [f64;25] = [0.0;25]
+    assert matmul(a,b,3,mut c) == 1
+    for v in c { assert v == 18.0 }
+}

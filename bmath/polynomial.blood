@@ -1,0 +1,52 @@
+namespace bmath
+
+/// Evaluate a polynomial with coefficients in descending degree order.
+/// Keep sixteen independent Horner chains in registers and read x once.
+pub fn polyval(coeffs: [f64], x: [f64], mut out: [f64]) -> i32 {
+    if coeffs.len() == 0 || x.len() == 0 || x.len() != out.len() { return -1 }
+    if !finite(coeffs) { return -2 }
+    if coeffs.len() == 1 {
+        if !finite(x) { return -2 }
+        for i in 0..x.len() { out[i] = coeffs[0] }
+        return 1
+    }
+    // For nonconstant polynomials, NaNs and infinities always propagate
+    // through the multiply/add chain, even if the leading coefficient is zero.
+    let inf = std.simd.f64x4.splat(std.f64.INFINITY)
+    for group in 0..(x.len()/16) {
+        let i = group*16
+        let u = std.simd.f64x4.load_slice(x,i)
+        let v = std.simd.f64x4.load_slice(x,i+4)
+        let w = std.simd.f64x4.load_slice(x,i+8)
+        let z = std.simd.f64x4.load_slice(x,i+12)
+        let a = std.simd.f64x4.splat(coeffs[0])
+        let b = a; let c = a; let d = a
+        for j in 1..coeffs.len() {
+            let k = std.simd.f64x4.splat(coeffs[j])
+            a = a*u+k; b = b*v+k; c = c*w+k; d = d*z+k
+        }
+        let valid = (std.simd.f64x4.abs(a) < inf) & (std.simd.f64x4.abs(b) < inf)
+                  & (std.simd.f64x4.abs(c) < inf) & (std.simd.f64x4.abs(d) < inf)
+        if !std.simd.boolx4.all(valid) { return -2 }
+        std.simd.f64x4.store_slice(a,mut out,i)
+        std.simd.f64x4.store_slice(b,mut out,i+4)
+        std.simd.f64x4.store_slice(c,mut out,i+8)
+        std.simd.f64x4.store_slice(d,mut out,i+12)
+    }
+    for i in (x.len()/16*16)..x.len() {
+        let value = coeffs[0]
+        for j in 1..coeffs.len() { value = value*x[i]+coeffs[j] }
+        if !std.f64.is_finite(value) { return -2 }
+        out[i] = value
+    }
+    1
+}
+
+test "Horner evaluation includes the last partial block" {
+    let x: [f64;17] = [2.0;17]
+    let y: [f64;17] = [0.0;17]
+    assert polyval([3.0,-2.0,5.0],x,mut y) == 1
+    assert y[0] == 13.0 && y[16] == 13.0
+    assert polyval([1.0],x,mut y[0..16]) == -1
+    assert polyval([1e308,0.0],x,mut y) == -2
+}

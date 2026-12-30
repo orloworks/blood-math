@@ -1,10 +1,12 @@
 """Dense float64 math with native Blood kernels."""
 
+import builtins
 from dataclasses import dataclass
 from operator import index
 import numpy as np
 from ._core import (
     Dense,
+    _fast,
     library_path,
     apply as _apply,
     array as _array,
@@ -16,6 +18,15 @@ __all__ = [
     "Dense",
     "library_path",
     "linalg",
+    "gather",
+    "sort",
+    "cumsum",
+    "cumprod",
+    "sample",
+    "csr_matvec",
+    "csr_cg",
+    "linear_fit",
+    "linear_predict",
     "transpose",
     "matmul",
     "dot",
@@ -37,6 +48,12 @@ __all__ = [
     "argmin",
     "argmax",
     "logsumexp",
+    "prod",
+    "any",
+    "all",
+    "ptp",
+    "count_nonzero",
+    "polyval",
     "abs",
     "sqrt",
     "exp",
@@ -49,6 +66,29 @@ __all__ = [
     "square",
     "negative",
     "sigmoid",
+    "tan",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "sinh",
+    "cosh",
+    "exp2",
+    "log2",
+    "log10",
+    "cbrt",
+    "floor",
+    "ceil",
+    "trunc",
+    "rint",
+    "reciprocal",
+    "sign",
+    "positive",
+    "degrees",
+    "radians",
+    "logical_not",
+    "arcsinh",
+    "arccosh",
+    "arctanh",
     "add",
     "subtract",
     "multiply",
@@ -56,6 +96,20 @@ __all__ = [
     "minimum",
     "maximum",
     "power",
+    "hypot",
+    "arctan2",
+    "copysign",
+    "logaddexp",
+    "logaddexp2",
+    "equal",
+    "not_equal",
+    "less",
+    "less_equal",
+    "greater",
+    "greater_equal",
+    "logical_and",
+    "logical_or",
+    "logical_xor",
 ]
 
 
@@ -65,8 +119,11 @@ def _cols(a):
 
 def _unary(name, code):
     def call(x):
-        x = _array(x)
-        return _apply("unary", x.shape, x, code)
+        result = _fast.unary(x, code) if _fast else NotImplemented
+        if result is NotImplemented:
+            x = _array(x)
+            result = _apply("unary", x.shape, x, code)
+        return result.astype(bool) if name == "logical_not" else result
 
     call.__name__ = call.__qualname__ = name
     return call
@@ -74,9 +131,12 @@ def _unary(name, code):
 
 def _binary(name, code):
     def call(a, b):
-        a, b = _array(a), _array(b)
-        shape = np.broadcast_shapes(a.shape, b.shape)
-        return _apply("binary", shape, a, b, _cols(a), _cols(b), code)
+        result = _fast.binary(a, b, code) if _fast else NotImplemented
+        if result is NotImplemented:
+            a, b = _array(a), _array(b)
+            shape = np.broadcast_shapes(a.shape, b.shape)
+            result = _apply("binary", shape, a, b, _cols(a), _cols(b), code)
+        return result.astype(bool) if code >= 12 else result
 
     call.__name__ = call.__qualname__ = name
     return call
@@ -96,13 +156,115 @@ for _code, _name in enumerate(
         "square",
         "negative",
         "sigmoid",
+        "tan",
+        "arcsin",
+        "arccos",
+        "arctan",
+        "sinh",
+        "cosh",
+        "exp2",
+        "log2",
+        "log10",
+        "cbrt",
+        "floor",
+        "ceil",
+        "trunc",
+        "rint",
+        "reciprocal",
+        "sign",
+        "positive",
+        "degrees",
+        "radians",
+        "logical_not",
+        "arcsinh",
+        "arccosh",
+        "arctanh",
     )
 ):
-    globals()[_name] = _unary(_name, _code)
+    if _name != "exp":
+        globals()[_name] = _unary(_name, _code)
+
+
+_EXP_CODES = {"auto": 2, "apple-arm64": 35, "glibc-x86_64": 36, "portable": 37}
+
+
+def _store(result, out):
+    if out is None:
+        return result
+    if (
+        type(out) is not np.ndarray
+        or out.dtype != np.float64
+        or out.shape != result.shape
+        or not out.flags.carray
+    ):
+        raise ValueError(
+            "Expected a writable aligned C-contiguous float64 output of the result shape"
+        )
+    np.copyto(out, result, casting="no")
+    return out
+
+
+def exp(x, out=None, *, profile="auto"):
+    """Compute float64 exp using the native target or a specific rounding profile."""
+    try:
+        code = _EXP_CODES[profile]
+    except (KeyError, TypeError):
+        raise ValueError(f"Unknown exp profile: {profile!r}") from None
+    if _fast:
+        result = _fast.unary(x, code)
+        if result is not NotImplemented:
+            return _store(result, out)
+    x = _array(x)
+    return _store(_apply("unary", x.shape, x, code), out)
+
+
 for _code, _name in enumerate(
-    ("add", "subtract", "multiply", "divide", "minimum", "maximum", "power")
+    (
+        "add",
+        "subtract",
+        "multiply",
+        "divide",
+        "minimum",
+        "maximum",
+        "power",
+        "hypot",
+        "arctan2",
+        "copysign",
+        "logaddexp",
+        "logaddexp2",
+        "equal",
+        "not_equal",
+        "less",
+        "less_equal",
+        "greater",
+        "greater_equal",
+        "logical_and",
+        "logical_or",
+        "logical_xor",
+    )
 ):
-    globals()[_name] = _binary(_name, _code)
+    if _name != "add":
+        globals()[_name] = _binary(_name, _code)
+
+
+_add = _binary("add", 0)
+
+
+def add(a, b, out=None):
+    """Add two inputs with broadcasting and an optional float64 output."""
+    return _store(_add(a, b), out)
+
+
+def polyval(coeffs, x):
+    """Evaluate a nonempty vector of coefficients, highest degree first."""
+    if _fast:
+        result = _fast.polyval(coeffs, x)
+        if result is not NotImplemented:
+            return result
+    coeffs, x = _array(coeffs), _array(x)
+    if coeffs.ndim != 1:
+        raise ValueError("Expected a coefficient vector")
+    return _apply("polyval", x.shape, coeffs, x)
 
 
 def clip(x, low, high):
@@ -120,14 +282,20 @@ def _axis(a, axis):
 
 
 def _reduce(x, axis, op, ddof, keepdims):
+    if _fast and axis is None and keepdims is False and type(ddof) is int and ddof == 0:
+        result = _fast.reduce(x, op)
+        if result is not NotImplemented:
+            return result
     x = _array(x)
     dim = _axis(x, axis)
     shape = () if dim == 2 else (x.shape[1 - dim],)
     if keepdims:
         shape = tuple(1 if dim in (2, i) else n for i, n in enumerate(x.shape))
     result = _apply("reduce_axis", shape, x, _cols(x), dim, op, ddof)
-    if op in (6, 7):
+    if op in (6, 7, 14):
         result = result.astype(np.intp)
+    elif op in (11, 12):
+        result = result.astype(bool)
     return result
 
 
@@ -140,23 +308,54 @@ def _reduction(name, code):
 
 
 for _code, _name in (
-    (0, "sum"),
-    (1, "mean"),
     (4, "min"),
     (5, "max"),
     (6, "argmin"),
     (7, "argmax"),
     (9, "logsumexp"),
+    (10, "prod"),
+    (11, "any"),
+    (12, "all"),
+    (13, "ptp"),
 ):
     globals()[_name] = _reduction(_name, _code)
 
 
-def var(x, axis=None, *, ddof=0, keepdims=False):
-    return _reduce(x, axis, 2, ddof, keepdims)
+count_nonzero = _reduction("count_nonzero", 14)
 
 
-def std(x, axis=None, *, ddof=0, keepdims=False):
-    return _reduce(x, axis, 3, ddof, keepdims)
+def _stable_code(method, code):
+    if method != "stable":
+        raise ValueError("Expected method='numpy' or method='stable'")
+    return code
+
+
+def sum(x, axis=None, *, keepdims=False, method="numpy"):
+    """Sum in NumPy float64 order, or use compensated addition with method='stable'."""
+    return _reduce(
+        x, axis, 15 if method == "numpy" else _stable_code(method, 0), 0, keepdims
+    )
+
+
+def mean(x, axis=None, *, keepdims=False, method="numpy"):
+    """Mean in NumPy float64 order, or use compensated addition with method='stable'."""
+    return _reduce(
+        x, axis, 16 if method == "numpy" else _stable_code(method, 1), 0, keepdims
+    )
+
+
+def var(x, axis=None, *, ddof=0, keepdims=False, method="numpy"):
+    """Variance in NumPy float64 order. Use method='stable' for large offsets."""
+    return _reduce(
+        x, axis, 17 if method == "numpy" else _stable_code(method, 2), ddof, keepdims
+    )
+
+
+def std(x, axis=None, *, ddof=0, keepdims=False, method="numpy"):
+    """Standard deviation with the same reduction choices as var."""
+    return _reduce(
+        x, axis, 18 if method == "numpy" else _stable_code(method, 3), ddof, keepdims
+    )
 
 
 def softmax(x, axis=-1):
@@ -272,3 +471,114 @@ def fit_ridge(x, y, *, alpha=1.0):
     p = x.shape[1]
     state = _apply("train", (3 * p + 1,), x, y, p, alpha)
     return RidgeModel(p, state)
+
+
+def gather(x, shape, strides, offset=0, *, dtype=np.float64):
+    """Copy a view from flat storage. Offset and signed strides count elements."""
+    x = _array(x)
+    dims = tuple(map(index, shape))
+    strides = tuple(map(index, strides))
+    dt = np.dtype(dtype)
+    types = [np.dtype(k) for k in (np.float64, np.float32, np.int32, np.bool_)]
+    if (
+        x.ndim != 1
+        or len(dims) != len(strides)
+        or len(dims) > 64
+        or builtins.any(n <= 0 for n in dims)
+        or dt not in types
+    ):
+        raise ValueError("Invalid view or dtype")
+    return _apply(
+        "gather", dims, x, dims, strides, index(offset), types.index(dt)
+    ).astype(dt, copy=False)
+
+
+def _rows(x, axis, op):
+    if _fast:
+        if axis is None and op is not None:
+            result = _fast.scan(x, op)
+            if result is not NotImplemented:
+                return result
+        elif op is None and type(axis) is int and axis == -1:
+            result = _fast.sort(x)
+            if result is not NotImplemented:
+                return result
+    x = _array(x)
+    if axis is None:
+        x = x.ravel()
+    else:
+        x = np.moveaxis(x, axis, -1)
+    width = x.shape[-1]
+    result = (
+        _apply("sort_rows", x.shape, x, width)
+        if op is None
+        else _apply("scan", x.shape, x, width, op)
+    )
+    return result if axis is None else np.moveaxis(result, -1, axis)
+
+
+def sort(x, axis=-1):
+    return _rows(x, axis, None)
+
+
+def cumsum(x, axis=None):
+    return _rows(x, axis, 0)
+
+
+def cumprod(x, axis=None):
+    return _rows(x, axis, 1)
+
+
+# The compiled views handle positional defaults and selected out buffers.
+# Python still handles axis selection, conversions and broadcasting.
+if _fast:
+    exp = _fast._wrap(exp)
+    add = _fast._wrap(add)
+    cumsum = _fast._wrap(cumsum)
+    cumprod = _fast._wrap(cumprod)
+    count_nonzero = _fast._wrap(count_nonzero)
+
+
+def sample(seed, distribution, size, first=0.0, second=1.0):
+    """One fresh RandomState-compatible batch. Exponential uses first as its scale."""
+    code = ("uniform", "normal", "exponential", "randint").index(distribution)
+    values = _apply("sample", (index(size),), seed, code, first, second)
+    return values.astype(np.int64) if distribution == "randint" else values
+
+
+def csr_matvec(data, indices, indptr, x):
+    return _apply("csr_matvec", (len(indptr) - 1,), data, indices, indptr, x)
+
+
+def csr_cg(data, indices, indptr, rhs, *, rtol=1e-10, max_iter=500):
+    """Zero initial guess. The caller supplies a symmetric positive definite matrix."""
+    return _apply("csr_cg", (len(rhs),), data, indices, indptr, rhs, rtol, max_iter)
+
+
+def linear_fit(
+    x, y, *, alpha=0.0, l1_ratio=0.0, fit_intercept=True, tol=1e-10, max_iter=10000
+):
+    """Return coefficients followed by intercept. See API.md for penalty scaling."""
+    x, y = _matrix(x), _array(y)
+    p = x.shape[1]
+    if y.shape != (len(x),):
+        raise ValueError("Expected one response per row")
+    return _apply(
+        "linear_fit",
+        (p + 1,),
+        x,
+        y,
+        p,
+        alpha,
+        l1_ratio,
+        int(fit_intercept),
+        tol,
+        max_iter,
+    )
+
+
+def linear_predict(x, model):
+    x, model = _matrix(x), _array(model)
+    if model.shape != (x.shape[1] + 1,):
+        raise ValueError("Incompatible model")
+    return _apply("linear_predict", (len(x),), x, model)

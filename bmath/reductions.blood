@@ -55,19 +55,83 @@ priv fn reduce_slice(x: [f64], base: u64, step: u64, n: u64, op: u32, ddof: u64)
     if op == 2 { variance } else { std.f64.sqrt(variance) }
 }
 
+@inline(never)
+priv fn extra_reduction(x: [f64], base: u64, step: u64, n: u64, op: u32) -> f64 {
+    let value = if op == 11 || op == 14 { 0.0 } else { 1.0 }
+    let low = x[base]
+    let high = low
+    for k in 0..n {
+        let v = x[base+k*step]
+        if op == 10 { value *= v }
+        else if op == 11 && v != 0.0 { return 1.0 }
+        else if op == 12 && v == 0.0 { return 0.0 }
+        else if op == 14 { if v != 0.0 { value += 1.0 } }
+        else if op == 13 { low = std.f64.min(low,v); high = std.f64.max(high,v) }
+    }
+    return if op == 13 { high-low } else { value }
+}
+
+// Contiguous whole-array statistics are the most common reduction. Keep
+// the compensated order identical to the strided implementation.
+priv fn moments(x: [f64], op: u32, ddof: u64) -> f64 {
+    let total = Sum {}
+    for v in x { accumulate(mut total,v) }
+    let s = total.high+total.low
+    if op == 0 { return s }
+    let center = s/x.len().to_f64()
+    if op == 1 { return center }
+    let error = Sum {}
+    let squares = Sum {}
+    for value in x {
+        let v = value-center
+        accumulate(mut error,v)
+        accumulate(mut squares,v*v)
+    }
+    let e = error.high+error.low
+    let ss = (squares.high+squares.low)-e/x.len().to_f64()*e
+    let variance = ss/(x.len()-ddof).to_f64()
+    if op == 2 { variance } else { std.f64.sqrt(variance) }
+}
+
 /// axis 0 yields one value per column, 1 per row, 2 for the whole array.
 pub fn reduce_axis(x: [f64], cols: u32, axis: u32, op: u32, ddof: u32, mut out: [f64]) -> i32 {
     let p = cols.to_u64()
     if p == 0 || x.len() == 0 || x.len()%p != 0 { return -1 }
-    if axis > 2 || op > 9 || (ddof != 0 && op != 2 && op != 3) { return -3 }
+    if axis > 2 || op > 18 || (ddof != 0 && op != 2 && op != 3 && op != 17 && op != 18) { return -3 }
     let n = if axis == 0 { x.len()/p } else if axis == 1 { p } else { x.len() }
     if out.len() != x.len()/n { return -1 }
     if ddof.to_u64() >= n { return -3 }
+    if op >= 15 {
+        let step = if axis == 0 { p } else { 1u64 }
+        for i in 0..out.len() {
+            let base = if axis == 1 { i*p } else { i }
+            let result = numpy_moments(x,base,step,n,op,ddof.to_u64())
+            if !std.f64.is_finite(result) { return -2 }
+            out[i] = result
+        }
+        return 1
+    }
+    if axis != 0 && (op == 13 || op == 14 || ((op == 2 || op == 3) && n >= 128)) {
+        for i in 0..out.len() {
+            let row = x[i*n..(i+1)*n]
+            let result = if op == 13 { peak_to_peak(row) }
+                         else if op == 14 { count_nonzero(row) }
+                         else { shifted_variance(row,op,ddof.to_u64()) }
+            if !std.f64.is_finite(result) { return -2 }
+            out[i] = result
+        }
+        return 1
+    }
+    if axis == 2 && op <= 3 {
+        out[0] = moments(x,op,ddof.to_u64())
+        return if std.f64.is_finite(out[0]) { 1 } else { -2 }
+    }
     if !finite(x) { return -2 }
     let step = if axis == 0 { p } else { 1u64 }
     for i in 0..out.len() {
         let start = if axis == 1 { i*p } else { i }
-        out[i] = reduce_slice(x,start,step,n,op,ddof.to_u64())
+        out[i] = if op >= 10 { extra_reduction(x,start,step,n,op) }
+                 else { reduce_slice(x,start,step,n,op,ddof.to_u64()) }
     }
     if finite(out) { 1 } else { -2 }
 }

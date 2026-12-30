@@ -375,6 +375,204 @@
         ]
       ],
       "result": "buffer"
+    },
+    "gather": {
+      "symbol": "bm_gather",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "shape",
+          "vector"
+        ],
+        [
+          "strides",
+          "vector"
+        ],
+        [
+          "offset",
+          "u32"
+        ],
+        [
+          "dtype",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "sample": {
+      "symbol": "bm_sample",
+      "args": [
+        [
+          "seed",
+          "u32"
+        ],
+        [
+          "dist",
+          "u32"
+        ],
+        [
+          "first",
+          "f64"
+        ],
+        [
+          "second",
+          "f64"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "csr_matvec": {
+      "symbol": "bm_csr_matvec",
+      "args": [
+        [
+          "data",
+          "vector"
+        ],
+        [
+          "indices",
+          "vector"
+        ],
+        [
+          "indptr",
+          "vector"
+        ],
+        [
+          "x",
+          "vector"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "csr_cg": {
+      "symbol": "bm_csr_cg",
+      "args": [
+        [
+          "data",
+          "vector"
+        ],
+        [
+          "indices",
+          "vector"
+        ],
+        [
+          "indptr",
+          "vector"
+        ],
+        [
+          "rhs",
+          "vector"
+        ],
+        [
+          "tol",
+          "f64"
+        ],
+        [
+          "limit",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "linear_fit": {
+      "symbol": "bm_linear_fit",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "y",
+          "vector"
+        ],
+        [
+          "cols",
+          "u32"
+        ],
+        [
+          "alpha",
+          "f64"
+        ],
+        [
+          "ratio",
+          "f64"
+        ],
+        [
+          "intercept",
+          "u32"
+        ],
+        [
+          "tol",
+          "f64"
+        ],
+        [
+          "limit",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "linear_predict": {
+      "symbol": "bm_linear_predict",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "model",
+          "vector"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "scan": {
+      "symbol": "bm_scan",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "width",
+          "u32"
+        ],
+        [
+          "op",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "sort_rows": {
+      "symbol": "bm_sort_rows",
+      "args": [
+        [
+          "x",
+          "vector"
+        ],
+        [
+          "width",
+          "u32"
+        ]
+      ],
+      "result": "buffer"
+    },
+    "polyval": {
+      "symbol": "bm_polyval",
+      "args": [
+        [
+          "coeffs",
+          "vector"
+        ],
+        [
+          "x",
+          "vector"
+        ]
+      ],
+      "result": "buffer"
     }
   }
 }

@@ -12,7 +12,8 @@ pub fn binary(a: [f64], b: [f64], acols: u32, bcols: u32, op: u32, mut out: [f64
     let rows = if m > n { m } else { n }
     let cols = if p > q { p } else { q }
     if out.len()/cols != rows || out.len()%cols != 0 { return -1 }
-    if op > 6 { return -3 }
+    if op > 20 { return -3 }
+    if op <= 2 && m == n && p == q { return pairwise_arithmetic(a,b,op,mut out) }
     if !finite(a) || !finite(b) { return -2 }
     for i in 0..rows {
         let ar = if m == 1 { 0u64 } else { i*p }
@@ -21,13 +22,7 @@ pub fn binary(a: [f64], b: [f64], acols: u32, bcols: u32, op: u32, mut out: [f64
             let x = a[if p == 1 { ar } else { ar+j }]
             let y = b[if q == 1 { br } else { br+j }]
             if op == 3 && y == 0.0 { return -3 }
-            let z = if op == 0 { x+y }
-                    else if op == 1 { x-y }
-                    else if op == 2 { x*y }
-                    else if op == 3 { x/y }
-                    else if op == 4 { std.f64.min(x,y) }
-                    else if op == 5 { std.f64.max(x,y) }
-                    else { std.f64.pow(x,y) }
+            let z = binary_value(x,y,op)
             if !std.f64.is_finite(z) { return -2 }
             out[i*cols+j] = z
         }
@@ -35,16 +30,75 @@ pub fn binary(a: [f64], b: [f64], acols: u32, bcols: u32, op: u32, mut out: [f64
     1
 }
 
+// Equal-shaped arithmetic can check the result alone. NaN and infinity
+// cannot yield a finite result under addition, subtraction or multiplication.
+priv fn pairwise_arithmetic(a: [f64], b: [f64], op: u32, mut out: [f64]) -> i32 {
+    let infinity = std.simd.f64x2.splat(std.f64.INFINITY)
+    for i in 0..(a.len()/2) {
+        let x = std.simd.f64x2.load_slice(a,2*i)
+        let y = std.simd.f64x2.load_slice(b,2*i)
+        let z = if op == 0 { x+y } else if op == 1 { x-y } else { x*y }
+        if !std.simd.boolx2.all(std.simd.f64x2.abs(z) < infinity) { return -2 }
+        std.simd.f64x2.store_slice(z,mut out,2*i)
+    }
+    if a.len()%2 == 1 {
+        let i = a.len()-1
+        out[i] = binary_value(a[i],b[i],op)
+        if !std.f64.is_finite(out[i]) { return -2 }
+    }
+    1
+}
+
+priv fn flag(value: bool) -> f64 { if value { 1.0 } else { 0.0 } }
+
+priv fn asinh_real(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    let z = if a > 1e150 { std.f64.ln(a)+0.6931471805599453 }
+            else { std.f64.log1p(a+a*a/(1.0+std.f64.hypot(1.0,a))) }
+    std.f64.copysign(z,x)
+}
+
+priv fn acosh_real(x: f64) -> f64 {
+    if x > 1e150 { return std.f64.ln(x)+0.6931471805599453 }
+    std.f64.log1p((x-1.0)+std.f64.sqrt((x-1.0)*(x+1.0)))
+}
+
+priv fn binary_value(x: f64, y: f64, op: u32) -> f64 {
+    if op == 0 { x+y }
+    else if op == 1 { x-y }
+    else if op == 2 { x*y }
+    else if op == 3 { x/y }
+    else if op == 4 { std.f64.min(x,y) }
+    else if op == 5 { std.f64.max(x,y) }
+    else if op == 6 { std.f64.pow(x,y) }
+    else if op == 7 { std.f64.hypot(x,y) } // hypot
+    else if op == 8 { std.f64.atan2(x,y) } // arctan2
+    else if op == 9 { std.f64.copysign(x,y) } // copysign
+    else if op == 10 { std.f64.max(x,y)+std.f64.log1p(std.f64.exp(-std.f64.abs(x-y))) } // logaddexp
+    else if op == 11 { std.f64.max(x,y)+std.f64.log1p(std.f64.exp2(-std.f64.abs(x-y)))*1.4426950408889634 } // logaddexp2
+    else if op == 12 { flag(x == y) } // equal
+    else if op == 13 { flag(x != y) } // not_equal
+    else if op == 14 { flag(x < y) } // less
+    else if op == 15 { flag(x <= y) } // less_equal
+    else if op == 16 { flag(x > y) } // greater
+    else if op == 17 { flag(x >= y) } // greater_equal
+    else if op == 18 { flag(x != 0.0 && y != 0.0) } // logical_and
+    else if op == 19 { flag(x != 0.0 || y != 0.0) } // logical_or
+    else if op == 20 { flag((x != 0.0) != (y != 0.0)) } // logical_xor
+    else { std.f64.NAN }
+}
+
 pub fn unary(x: [f64], op: u32, mut out: [f64]) -> i32 {
     if x.len() == 0 || x.len() != out.len() { return -1 }
-    if op > 11 { return -3 }
+    if op > 37 { return -3 }
+    if op == 2 || op >= 35 { return exponential(x,op,mut out) }
+    if op >= 12 { return more_unary(x,op,mut out) }
     for i in 0..x.len() {
         let v = x[i]
         if !std.f64.is_finite(v) { return -2 }
         if (op == 1 && v < 0.0) || (op == 3 && v <= 0.0) || (op == 4 && v <= -1.0) { return -3 }
         let z = if op == 0 { std.f64.abs(v) }
                 else if op == 1 { std.f64.sqrt(v) }
-                else if op == 2 { std.f64.exp(v) }
                 else if op == 3 { std.f64.ln(v) }
                 else if op == 4 { std.f64.log1p(v) }
                 else if op == 5 { std.f64.expm1(v) }
@@ -55,6 +109,41 @@ pub fn unary(x: [f64], op: u32, mut out: [f64]) -> i32 {
                 else if op == 10 { -v }
                 else if v >= 0.0 { 1.0/(1.0+std.f64.exp(-v)) }
                 else { let e = std.f64.exp(v); e/(1.0+e) }
+        if !std.f64.is_finite(z) { return -2 }
+        out[i] = z
+    }
+    1
+}
+
+@inline(never)
+priv fn more_unary(x: [f64], op: u32, mut out: [f64]) -> i32 {
+    for i in 0..x.len() {
+        let v = x[i]
+        if !std.f64.is_finite(v) { return -2 }
+        let z = if op == 12 { std.f64.tan(v) } // tan
+                else if op == 13 { std.f64.asin(v) } // arcsin
+                else if op == 14 { std.f64.acos(v) } // arccos
+                else if op == 15 { std.f64.atan(v) } // arctan
+                else if op == 16 { std.f64.sinh(v) } // sinh
+                else if op == 17 { std.f64.cosh(v) } // cosh
+                else if op == 18 { std.f64.exp2(v) } // exp2
+                else if op == 19 { std.f64.log2(v) } // log2
+                else if op == 20 { std.f64.log10(v) } // log10
+                else if op == 21 { std.f64.cbrt(v) } // cbrt
+                else if op == 22 { std.f64.floor(v) } // floor
+                else if op == 23 { std.f64.ceil(v) } // ceil
+                else if op == 24 { std.f64.trunc(v) } // trunc
+                else if op == 25 { std.f64.round_ties_even(v) } // rint
+                else if op == 26 { 1.0/v } // reciprocal
+                else if op == 27 { if v == 0.0 { 0.0 } else { std.f64.signum(v) } } // sign
+                else if op == 28 { v } // positive
+                else if op == 29 { v*57.29577951308232 } // degrees
+                else if op == 30 { v*0.017453292519943295 } // radians
+                else if op == 31 { flag(v == 0.0) } // logical_not
+                else if op == 32 { asinh_real(v) } // arcsinh
+                else if op == 33 { acosh_real(v) } // arccosh
+                else if op == 34 { 0.5*(std.f64.log1p(v)-std.f64.log1p(-v)) } // arctanh
+                else { std.f64.NAN }
         if !std.f64.is_finite(z) { return -2 }
         out[i] = z
     }
@@ -88,6 +177,10 @@ pub fn matmul(a: [f64], b: [f64], inner: u32, mut out: [f64]) -> i32 {
     let n = b.len()/k
     if out.len()%n != 0 || out.len()/n != m { return -1 }
     if !finite(a) || !finite(b) { return -2 }
+    if n >= 4 {
+        multiply_tiles(a,b,m,k,n,mut out)
+        return if finite(out) { 1 } else { -2 }
+    }
     provide { blas.Ref } {
         match try blas.Blas.dgemm(.NoTrans,.NoTrans,m,n,k,1.0,a,k,b,n,0.0,mut out,n) {
             .Ok(_) => if finite(out) { 1 } else { -2 },

@@ -1,0 +1,82 @@
+namespace bmath
+
+// Match the float64 reduction order of NumPy 2.4.6 on C-contiguous data.
+// Each group of eight starts eight independent chains. Their final binary
+// tree is part of the numerical contract, so avoid unordered SIMD reductions.
+@inline
+priv fn pairwise_leaf(x: [f64], center: f64, squared: bool) -> f64 {
+    let value = -0.0
+    let end = x.len()/8*8
+    if end != 0 {
+        let offset = std.simd.f64x4.splat(center)
+        let a = std.simd.f64x4.load_slice(x,0)
+        let b = std.simd.f64x4.load_slice(x,4)
+        if squared {
+            a -= offset; b -= offset
+            a *= a; b *= b
+        }
+        for group in 1..(end/8) {
+            let i = group*8
+            let u = std.simd.f64x4.load_slice(x,i)
+            let v = std.simd.f64x4.load_slice(x,i+4)
+            if squared {
+                u -= offset; v -= offset
+                u *= u; v *= v
+            }
+            a += u; b += v
+        }
+        let lanes: [f64;8] = [0.0;8]
+        std.simd.f64x4.store_slice(a,mut lanes,0)
+        std.simd.f64x4.store_slice(b,mut lanes,4)
+        let left = (lanes[0]+lanes[1])+(lanes[2]+lanes[3])
+        let right = (lanes[4]+lanes[5])+(lanes[6]+lanes[7])
+        value = left+right
+    }
+    for i in end..x.len() {
+        let t = x[i]-center
+        value += if squared { t*t } else { x[i] }
+    }
+    value
+}
+
+// Splitting on an eight-element boundary preserves lane order for odd
+// lengths. The second pass squares centered values without an n-sized copy.
+priv fn pairwise_total(x: [f64], center: f64, squared: bool) -> f64 {
+    if x.len() <= 128 { return pairwise_leaf(x,center,squared) }
+    let mid = x.len()/16*8
+    pairwise_total(x[0..mid],center,squared)+pairwise_total(x[mid..x.len()],center,squared)
+}
+
+priv fn numpy_moments(x: [f64], base: u64, step: u64, n: u64, op: u32, ddof: u64) -> f64 {
+    let total = 0.0
+    if step == 1 {
+        total += pairwise_total(x[base..base+n],0.0,false)
+    } else {
+        // NumPy's non-fast axis accumulates each column in row order.
+        for i in 0..n { total += x[base+i*step] }
+    }
+    if op == 15 { return total }
+    let center = total/n.to_f64()
+    if op == 16 { return center }
+    let squares = 0.0
+    if step == 1 {
+        squares += pairwise_total(x[base..base+n],center,true)
+    } else {
+        for i in 0..n {
+            let dx = x[base+i*step]-center
+            squares += dx*dx
+        }
+    }
+    let variance = squares/(n-ddof).to_f64()
+    if op == 17 { variance } else { std.f64.sqrt(variance) }
+}
+
+test "NumPy order and compensated order are distinct" {
+    let x: [f64;3] = [1e16,1.0,-1e16]
+    let out: [f64;1] = [0.0]
+    assert reduce_axis(x,3,2,15,0,mut out) == 1 && out[0] == 0.0
+    assert reduce_axis(x,3,2,0,0,mut out) == 1 && out[0] == 1.0
+    assert reduce_axis([1.0,2.0,3.0],3,2,17,1,mut out) == 1 && out[0] == 1.0
+    assert reduce_axis(x,3,2,16,1,mut out) == -3
+    assert reduce_axis(x,3,2,19,0,mut out) == -3
+}

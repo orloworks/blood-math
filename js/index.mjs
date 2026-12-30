@@ -14,6 +14,29 @@ const unary = [
   "square",
   "negative",
   "sigmoid",
+  "tan",
+  "arcsin",
+  "arccos",
+  "arctan",
+  "sinh",
+  "cosh",
+  "exp2",
+  "log2",
+  "log10",
+  "cbrt",
+  "floor",
+  "ceil",
+  "trunc",
+  "rint",
+  "reciprocal",
+  "sign",
+  "positive",
+  "degrees",
+  "radians",
+  "logical_not",
+  "arcsinh",
+  "arccosh",
+  "arctanh",
 ];
 const binary = [
   "add",
@@ -23,6 +46,20 @@ const binary = [
   "minimum",
   "maximum",
   "power",
+  "hypot",
+  "arctan2",
+  "copysign",
+  "logaddexp",
+  "logaddexp2",
+  "equal",
+  "not_equal",
+  "less",
+  "less_equal",
+  "greater",
+  "greater_equal",
+  "logical_and",
+  "logical_or",
+  "logical_xor",
 ];
 const reductions = [
   "sum",
@@ -35,6 +72,11 @@ const reductions = [
   "argmax",
   "norm",
   "logsumexp",
+  "prod",
+  "any",
+  "all",
+  "ptp",
+  "count_nonzero",
 ];
 const format = "blood-math/ridge/1";
 
@@ -73,7 +115,27 @@ function checkModel(model) {
     throw RangeError("Invalid Ridge model state");
 }
 
-export function createMath(module) {
+function expCode(profile) {
+  switch (profile) {
+    case "auto":
+      if (typeof process !== "undefined") {
+        if (process.platform === "darwin" && process.arch === "arm64") return 35;
+        if (process.platform === "linux" && process.arch === "x64") return 36;
+      }
+      return 37;
+    case "apple-arm64":
+      return 35;
+    case "glibc-x86_64":
+      return 36;
+    case "portable":
+      return 37;
+    default:
+      throw RangeError("Unknown exp profile");
+  }
+}
+
+export function createMath(module, { expProfile = "auto" } = {}) {
+  const exp = expCode(expProfile);
   const raw = createDense(module);
   function call(name, length, ...args) {
     if (!Number.isSafeInteger(length) || length < 1 || length >= 2 ** 28)
@@ -86,8 +148,74 @@ export function createMath(module) {
   return {
     raw,
     dispose: raw.dispose,
+    gather(x, shape, strides, offset = 0, dtype = 0) {
+      if (
+        shape.length > 64 ||
+        strides.length !== shape.length ||
+        !shape.every((d) => Number.isInteger(d) && d > 0)
+      )
+        throw RangeError("Invalid shape");
+      return call(
+        "gather",
+        shape.reduce((n, d) => n * d, 1),
+        x,
+        shape,
+        strides,
+        offset,
+        dtype,
+      );
+    },
+    scan(x, width = x.length, op = 0) {
+      return call("scan", x.length, x, width, op);
+    },
+    sortRows(x, width = x.length) {
+      return call("sortRows", x.length, x, width);
+    },
+    sample(seed, dist, size, first = 0, second = 1) {
+      return call(
+        "sample",
+        size,
+        seed,
+        code(["uniform", "normal", "exponential", "randint"], dist),
+        first,
+        second,
+      );
+    },
+    csrMatvec(data, indices, indptr, x) {
+      return call("csrMatvec", indptr.length - 1, data, indices, indptr, x);
+    },
+    csrCg(data, indices, indptr, rhs, tol = 1e-10, limit = 500) {
+      return call("csrCg", rhs.length, data, indices, indptr, rhs, tol, limit);
+    },
+    linearFit(
+      x,
+      y,
+      cols,
+      alpha = 0,
+      ratio = 0,
+      intercept = true,
+      tol = 1e-10,
+      limit = 10000,
+    ) {
+      if (rows(x, cols) !== y.length) throw RangeError("Invalid response");
+      return call(
+        "linearFit",
+        cols + 1,
+        x,
+        y,
+        cols,
+        alpha,
+        ratio,
+        Number(intercept),
+        tol,
+        limit,
+      );
+    },
+    linearPredict(x, model) {
+      return call("linearPredict", rows(x, model.length - 1), x, model);
+    },
     unary(op, x) {
-      return call("unary", x.length, x, code(unary, op));
+      return call("unary", x.length, x, op === "exp" ? exp : code(unary, op));
     },
     binary(op, a, b, acols = a.length, bcols = b.length) {
       const m = rows(a, acols),
@@ -107,10 +235,16 @@ export function createMath(module) {
         code(binary, op),
       );
     },
+    polyval(coeffs, x) {
+      return call("polyval", x.length, coeffs, x);
+    },
     clip(x, low, high) {
       return call("clip", x.length, x, low, high);
     },
-    reduce(op, x, cols = x.length, axis = 2, ddof = 0) {
+    reduce(op, x, cols = x.length, axis = 2, ddof = 0, method = "numpy") {
+      const id = code(reductions, op);
+      if (method !== "numpy" && (method !== "stable" || id > 3))
+        throw RangeError("Invalid reduction method");
       const n = rows(x, cols);
       return call(
         "reduceAxis",
@@ -118,7 +252,7 @@ export function createMath(module) {
         x,
         cols,
         axis,
-        code(reductions, op),
+        id < 4 && method === "numpy" ? id + 15 : id,
         ddof,
       );
     },
