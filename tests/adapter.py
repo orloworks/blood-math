@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 import blood_math as bm
+from exp_reference import exp_reference
 
 fast = bm._fast
 assert fast is not None, "Compiled adapter missing"
@@ -177,7 +178,8 @@ for n in (1, 8, 255, 256, 257, 4097):
             add = inspect.unwrap(bm.add) if portable else bm.add
             src = np.linspace(-0.25, 0.25, n + 1)
             target = src[1:]
-            expected = np.exp(src[:-1])
+            expected = exp_reference(src[:-1])
+            assert exp(src[:-1]).tobytes() == expected.tobytes()
             assert exp(src[:-1], out=target) is target
             assert expected.tobytes() == target.tobytes()
             expected = np.add(target, target)
@@ -213,7 +215,7 @@ for invalid in (
 for shape in ((), (2, 3)):
     src = np.ones(shape)
     dest = np.empty(shape)
-    assert bm.exp(src, dest) is dest and dest.tobytes() == np.exp(src).tobytes()
+    assert bm.exp(src, dest) is dest and dest.tobytes() == exp_reference(src).tobytes()
     assert bm.add(src, src, out=dest) is dest and np.all(dest == 2)
 dest = np.empty_like(x)
 assert bm.exp(x, out=dest, profile="glibc-x86_64") is dest
@@ -244,7 +246,7 @@ with patch.dict(os.environ, BLOOD_MATH_LIBRARY=str(bm.library_path()) + ".missin
     else:
         raise AssertionError("Dynamic library override ignored")
 assert fast.reduce(x, 0) == 66
-assert bm.exp(x).tobytes() == np.exp(x).tobytes()
+assert bm.exp(x).tobytes() == exp_reference(x).tobytes()
 
 # Exercise calls that release the GIL, simultaneous calls and ownership.
 large = rng.normal(size=64000)

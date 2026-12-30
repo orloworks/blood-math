@@ -110,6 +110,15 @@ NumPy wheels, CPU dispatch paths, operating systems and math libraries
 can differ. For instance, the two tested systems return adjacent values
 for `exp(-0.9942169189453125)`. This only changes the standalone exponential.
 The implementations of sigmoid, softmax, expm1 and logsumexp are unchanged.
+
+The Linux reference wheel on the benchmark machine used NumPy's X86_V3
+double exponential. On X86_V4 runners, the tests compare native and Wasm
+byte for byte with X86_V3 NumPy in an isolated process. They separately
+report differences against the host's default NumPy and require at most
+one ULP on the test inputs. This bound applies only to the tested
+inputs. Benchmarks always time the host default and count any different
+bits as a mismatch.
+
 Finite inputs below the representable output range round to zero. Nonfinite
 inputs and finite inputs whose exponentials overflow return status -2.
 

@@ -13,6 +13,7 @@ from scipy import special, sparse
 from sklearn.linear_model import Ridge, LinearRegression, ElasticNet, Lasso
 from scipy.spatial.distance import cdist
 import blood_math as bm
+from exp_reference import exp_reference, reference_name
 
 rng = np.random.default_rng(8301)
 cases = []
@@ -667,7 +668,7 @@ exp_edges = np.array(
 )
 exp_checks = []
 for x in (exp_grid, exp_edges):
-    reference = np.exp(x)
+    reference = exp_reference(x)
     actual = bm.exp(x)
     assert actual.shape == x.shape and actual.dtype == x.dtype
     assert actual.tobytes() == reference.tobytes()
@@ -698,7 +699,7 @@ for i, (verify, result) in enumerate(zip(checks, response["results"], strict=Tru
         raise AssertionError(f"Wasm check {i}, operation {cases[i][0]}") from exc
 assert response["expCount"] == exp_grid.size + exp_edges.size
 print(
-    f"{response['expCount']} exp values matched NumPy on native and Wasm, both explicit profiles passed"
+    f"{response['expCount']} exp values matched {reference_name} on native and Wasm, both explicit profiles passed"
 )
 assert response["exactCount"] == exact_count
 print(
