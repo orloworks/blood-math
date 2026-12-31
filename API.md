@@ -385,7 +385,8 @@ features in their original order. Only the host object carries the version.
 
 ## Native and Wasm ABI 1
 
-[dense.json](dense.json) defines parameter order, types and symbols. Each
+[Blood exports](bridge/exports.blood) define parameter order, types and symbols.
+The generated [API snapshot](dense.json) records the discovered contract. Each
 `vector` is a read-only double pointer and element count. Every numerical
 entry point takes an additional writable double pointer and exact capacity.
 Use the generated header for the platform. Output may not alias any input.

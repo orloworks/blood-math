@@ -153,7 +153,7 @@ that retry. Include a fixture where every sampled observation is an outlier.
    behavior, output ownership, errors and numerical acceptance criterion.
    Add cancellation, ties, all-missing rows, infinities, extrema and invalid
    layouts to the fixtures before tuning.
-2. **Expose the kernel consistently.** Add the entry in [dense.json](dense.json),
+2. **Expose the kernel consistently.** Declare the [Blood export](bridge/exports.blood) and output layout,
    run `python3 scripts/generate.py --write`, add the Python and JS interfaces,
    update TypeScript and exercise both generated bindings. Keep mathematical
    work in Blood. Test an overlapping `out` and confirm failures leave it intact.

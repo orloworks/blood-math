@@ -55,7 +55,9 @@ and its [pre-merge checklist](PERFORMANCE.md#before-merging-a-kernel).
 The [Blood library](bmath) has no FFI or capability requirements. It uses
 the [portable BLAS provider](blas) from upstream Blood. A separate [bridge](bridge)
 exports 35 numerical functions plus a version probe. [Blood Bridge](https://github.com/orloworks/blood-bridge)
-generates checked adapters from [one contract](dense.json).
+discovers the input types and output layouts in [the exported functions](bridge/exports.blood).
+The build compares them with the [API snapshot](dense.json) and checks
+both target headers before installing the generated adapters.
 
 ## Use from Blood
 
@@ -220,8 +222,9 @@ tests.
 ## Contributing
 
 Add numerical code and a focused Blood test in `bmath/`. For a new exported
-kernel, update `dense.json`, run `python3 scripts/generate.py --write`, and add
-Python and typed JS coverage. Include independent reference values or an
+kernel, add a wrapper in `bridge/exports.blood` and describe its output
+with a `/// @bridge` hint. Run `python3 scripts/generate.py --write` to
+refresh `dense.json`, then add Python and typed JS coverage. Include independent reference values or an
 invariant, bad-input behavior and both target results. For accuracy issues,
 include a small input, compiler version, platform and expected tolerance.
 
